@@ -16,8 +16,10 @@ export function Rail() {
   const incidents = useSim((s) => s.incidents);
   const t = useSim((s) => s.t);
   const open = activeIncidents(incidents).filter(({ inc }) => t - inc.start > 4);
+  const railOpen = useUI((s) => s.railOpen);
   return (
-    <aside className="rail">
+    <aside className={`rail ${railOpen ? 'open' : ''}`}>
+      <PhoneBar />
       <Index />
       <Money />
       <ReachStrip />
@@ -26,6 +28,27 @@ export function Rail() {
       ))}
       <Events />
     </aside>
+  );
+}
+
+/** Phones only: the three headline figures under the map. Tap to open the full panel. */
+function PhoneBar() {
+  const railOpen = useUI((s) => s.railOpen);
+  const st = useSim((s) => s.st);
+  const hist = useSim((s) => s.plantHist);
+  const incidents = useSim((s) => s.incidents);
+  const support = useSim((s) => s.support);
+  const avoided = useSim((s) => s.avoided);
+  const openList = activeIncidents(incidents);
+  const risk = openList.reduce((a, { sc, inc }) => a + atRisk(sc, stepStates(sc, inc, st, support)), 0);
+  const alerts = STATIONS.some((d) => st[d.id].status === 'alert' || st[d.id].mstatus === 'fault');
+  return (
+    <button className="m-bar" onClick={() => useUI.getState().setRailOpen(!railOpen)} aria-expanded={railOpen}>
+      <div className={alerts ? 'bad' : ''}><b>{(hist[hist.length - 1] * 100).toFixed(1)}</b><span>quality index</span></div>
+      <div className="good"><b>{fmtSEK(SAVED_BEFORE_TODAY + savedToday(st, avoided))}</b><span>SEK saved by QC</span></div>
+      <div className={risk ? 'bad' : ''}><b>{fmtSEK(risk)}</b><span>SEK at risk now</span></div>
+      <Icon name={railOpen ? 'down' : 'up'} size={16} />
+    </button>
   );
 }
 

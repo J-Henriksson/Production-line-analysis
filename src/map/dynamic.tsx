@@ -15,7 +15,7 @@ import {
 } from '../sim/store';
 import { atRisk, isHit, pathBetween, stepFrom, stepStates, type StepState } from '../sim/ripple';
 import { sek } from '../sim/money';
-import { useUI } from '../sim/ui';
+import { isNarrow, useUI } from '../sim/ui';
 import { camera } from './camera';
 
 export const DRAWER_W = 560;
@@ -57,6 +57,17 @@ export function selectStation(id: string) {
   const ui = useUI.getState();
   if (ui.page !== 'plant') ui.setPage('plant');
   ui.setHover(null);
+  if (isNarrow()) {
+    // On a phone the sheet covers the map, so the first tap only travels to the machine.
+    // A second tap on the machine you are already at opens its sheet.
+    camera.setInset(0);
+    if (ui.level === 'machine' && ui.focusStation === id) ui.select(id);
+    else {
+      ui.select(null);
+      camera.fitStation(id);
+    }
+    return;
+  }
   ui.select(id);
   camera.setInset(DRAWER_W);
   camera.fitStation(id);
@@ -288,7 +299,7 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
         e.stopPropagation();
         selectStation(def.id);
       }}
-      onPointerEnter={(e) => useUI.getState().setHover({ id: def.id, x: e.clientX, y: e.clientY })}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && useUI.getState().setHover({ id: def.id, x: e.clientX, y: e.clientY })}
       onPointerLeave={() => useUI.getState().setHover(null)}
     >
       <g className="mk" style={{ transform: `translate(${x}px, ${y}px) scale(var(--ms))` }}>
@@ -506,6 +517,9 @@ export function HallLayer() {
             </Scr>
             <Scr x={h.x + h.w / 2} y={h.y + h.h / 2} className="hh-chain">
               <text textAnchor="middle" y={5}>{h.short}</text>
+            </Scr>
+            <Scr x={h.x + h.w / 2} y={h.y + h.h / 2} className="hh-mark">
+              <text textAnchor="middle" y={11}>{h.id}</text>
             </Scr>
           </g>
         );

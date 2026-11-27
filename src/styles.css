@@ -862,6 +862,113 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--rule); 
   .pg-reach { width: auto; }
   .legend span:nth-child(n + 4) { display: none; }
 }
+.m-bar, .open-sheet, .hh-mark { display: none; }
+
+/* ---------------------------------------------------------------- phones
+   One column. The map takes the screen, the rail becomes a panel under it that
+   opens on tap, and sheets cover everything. */
+@media (max-width: 760px) {
+  :root { --top: 44px; }
+  .app { height: 100dvh; }
+  .brand { padding: 0 6px 0 12px; }
+  .brand span, .top-site, .top-clock, .top-thr { display: none; }
+  .nav button { padding: 0 9px; font-size: 12.5px; }
+  .nav button.on::after { left: 9px; right: 9px; }
+  .top-theme { padding: 0 11px; font-size: 0; gap: 0; }
+  .top-theme i { width: 14px; height: 14px; }
+  .top-pop { padding: 0 8px 0 0; border-left: 0; }
+  .scen { position: fixed; left: 8px; right: 8px; top: calc(var(--top) + 4px); width: auto; }
+
+  .plant-view { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .stage { grid-row: 1; }
+  .rail { grid-row: 2; border-right: 0; border-top: 1px solid var(--ink); max-height: 62dvh; }
+  .rail > section { display: none; }
+  .rail.open > section { display: block; }
+  .rail.open > .events { display: flex; min-height: 0; }
+  .m-bar { display: grid; grid-template-columns: 0.8fr 1.25fr 1.1fr 18px; align-items: center; gap: 10px; width: 100%; padding: 9px 12px 10px; position: sticky; top: 0; z-index: 2; background: var(--sheet); }
+  .rail.open .m-bar { border-bottom: 1px solid var(--rule); }
+  .m-bar b { display: block; font-size: 22px; font-weight: 600; font-stretch: 80%; line-height: 1.05; white-space: nowrap; }
+  .m-bar span { display: block; font-size: 10px; color: var(--ink-2); white-space: nowrap; }
+  .m-bar .good b { color: var(--green); }
+  .m-bar .bad b { color: var(--red); }
+
+  .guide { grid-template-columns: minmax(0, 1fr); padding: 6px 12px 7px; font-size: 11px; line-height: 1.35; }
+  .guide b { grid-row: auto; margin-bottom: 1px; }
+  .guide-now, .crumbs, .legend { display: none; }
+  .controls { left: 8px; bottom: 8px; }
+  .ladder { right: 8px; bottom: 8px; }
+  .open-sheet { display: inline-flex; left: 50%; bottom: 8px; transform: translateX(-50%); max-width: calc(100% - 190px); overflow: hidden; text-overflow: ellipsis; }
+
+  /* whole plant on a phone: marks and lines only */
+  .small .hh-name, .small .hh-r, .small .link-label, .small .svc text, .small .pin, .small .g-title, .small .g-scale, .small .g-north, .small .ext-label .m, .small .cn-sub, .small .cn-state, .small .pc-sub, .small .cn-cap { display: none; }
+  /* the hall letter becomes a watermark behind the marks instead of a box on top of them */
+  .small .hh-l { display: none; }
+  .small:not(.is-chain) .hh-mark { display: block; pointer-events: none; }
+  .hh-mark text { font-size: 30px; font-weight: 700; fill: var(--ink); opacity: 0.28; }
+  .t-alert .hh-mark text { fill: var(--red); opacity: 0.4; }
+  .small .cn-name { font-size: 10.5px; }
+  .small .pc-name { font-size: 15px; }
+
+  .drawer { position: fixed; top: var(--top); left: 0; right: 0; bottom: 0; width: auto; border-left: 0; z-index: 30; }
+  .dr-head { flex-wrap: wrap; gap: 8px; padding: 10px 8px 10px 12px; }
+  .dr-titles { flex-basis: 60%; }
+  .dr-titles h2 { font-size: 17px; }
+  .dr-head .x { order: 3; margin-left: auto; }
+  .dr-scroll { padding: 12px 12px 28px; }
+  .figs, .figs.three { grid-template-columns: 1fr 1fr; }
+  .figs > div:nth-child(odd) { border-left: 0; padding-left: 0; }
+  .figs > div:nth-child(n + 3) { border-top: 1px solid var(--rule-2); }
+  .figs.three > div:nth-child(3) { grid-column: 1 / -1; }
+  .figs dd { font-size: 19px; }
+  .figs .lead dd { font-size: 23px; }
+  .cls, .cmp { grid-template-columns: 116px 1fr 76px; gap: 8px; }
+  .links { gap: 14px; }
+  .feed-tools button { padding: 0 7px; }
+  .finding .row, .inc-act { flex-wrap: wrap; }
+
+  .casefile { width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; }
+  .cf-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 12px; gap: 8px; }
+  .cf-head > .btn { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+  .cf-head h1 { font-size: 19px; }
+  .cf-route { grid-auto-columns: 138px; overflow-x: auto; padding: 14px 12px; }
+  .cf-grid { grid-template-columns: minmax(0, 1fr); }
+  .cf-col { padding: 2px 12px 16px; }
+  .cf-col:first-child { border-right: 0; border-bottom: 1px solid var(--rule); }
+  .evt th { width: 60px; }
+  .act-o { display: none; }
+  .approve { flex-wrap: wrap; }
+
+  .page { padding: 16px 12px 26px; }
+  .pg-head { gap: 14px; }
+  .pg-title h1 { font-size: 26px; }
+  .pg-title p { font-size: 12.5px; }
+  .pg-figs { grid-auto-flow: row; grid-template-columns: 1fr 1fr; row-gap: 10px; }
+  .pg-figs > div:nth-child(odd) { padding-left: 0; border-left: 0; }
+  .pg-figs dd { font-size: 23px; }
+  .rp-body { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .seis-h { flex-direction: column; gap: 8px; }
+  .seis-grid { grid-template-columns: 110px minmax(0, 1fr) 28px; gap: 6px; }
+  .sl { left: 14px; font-size: 10px; }
+  .sb b { left: 3px; font-size: 10px; }
+  .blast button { grid-template-columns: 110px 1fr 100px; }
+  .ld-sub { flex-direction: column; gap: 2px; }
+  .ld-sub .mono { white-space: normal; }
+
+  .arch-body { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .arch-fig { overflow-x: auto; }
+  .arch-svg { width: 980px; max-width: none; }
+  .arch-follow { position: sticky; left: 0; }
+  .arch-detail { border-left: 0; border-top: 1px solid var(--ink); padding: 14px 0 0; }
+  .arch-lower { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .arch-lower section { overflow-x: auto; }
+  .tbl { min-width: 500px; }
+  .tail-h, .trow { grid-template-columns: 84px 72px minmax(0, 1fr) 40px; }
+  .tail-h span:nth-child(n + 5), .trow span:nth-child(n + 5) { display: none; }
+}
+/* touch screens have no hover, so no hover card */
+@media (hover: none) {
+  .tip { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .ping, .rp-run, .a-edge.lit, .a-back.ok path, .rec, .a-head { animation: none; }
 }

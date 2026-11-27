@@ -25,6 +25,9 @@ class CameraController {
   private raf = 0;
   private listeners = new Set<(c: Cam) => void>();
   private drag: { x: number; y: number; cx: number; cy: number; moved: boolean; id: number } | null = null;
+  // fingers on the glass, and the pinch they form when there are two
+  private pointers = new Map<number, { x: number; y: number }>();
+  private pinch: { d: number; k: number; wx: number; wy: number } | null = null;
   private lastDragAt = 0;
   private ro: ResizeObserver | null = null;
   private fitted = false;
@@ -39,7 +42,7 @@ class CameraController {
       this.H = Math.max(200, r.height);
       if (first) {
         this.fitted = true;
-        this.cam = this.fitRectCam(PLANT_RECT, 36, 0);
+        this.cam = this.fitRectCam(PLANT_RECT, this.edge, 0);
       }
       this.apply();
     });
@@ -48,12 +51,14 @@ class CameraController {
     host.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
+    window.addEventListener('pointercancel', this.onUp);
     return () => {
       this.ro?.disconnect();
       host.removeEventListener('wheel', this.onWheel);
       host.removeEventListener('pointerdown', this.onDown);
       window.removeEventListener('pointermove', this.onMove);
       window.removeEventListener('pointerup', this.onUp);
+      window.removeEventListener('pointercancel', this.onUp);
     };
   }
 
@@ -65,8 +70,17 @@ class CameraController {
     };
   }
 
+  /** A phone-sized view: less margin, and fits that favour legibility over showing everything. */
+  get narrow() {
+    return this.W < 620;
+  }
+
+  private get edge() {
+    return this.narrow ? 8 : 36;
+  }
+
   get plantK() {
-    return this.fitRectCam(PLANT_RECT, 36, 0).k;
+    return this.fitRectCam(PLANT_RECT, this.edge, 0).k;
   }
 
   /** Zoom relative to "whole plant fits": below 1 the supply chain appears, above it lines, then machines. */
@@ -77,11 +91,16 @@ class CameraController {
   /** Visibility (0..1) of each altitude's own detail at the current zoom. They cross-fade. */
   get bands() {
     const r = this.ratio;
+    const k = this.cam.k;
+    const pk = this.plantK;
+    // Line and machine detail need room on screen, so they appear at a zoom relative to the whole-plant
+    // view but never before stations are far enough apart to label (on a phone the plant view is tiny).
+    const line = sstep(Math.max(0.5, pk * 1.5), Math.max(0.68, pk * 2.1), k);
     return {
       chain: 1 - sstep(0.76, 0.96, r), // suppliers and customers beyond the fence
-      plant: sstep(0.6, 0.8, r) * (1 - sstep(1.5, 2.1, r)), // hall-level summaries
-      line: sstep(1.5, 2.1, r), // station names and equipment
-      machine: sstep(4.4, 5.6, r), // camera, product, components
+      plant: sstep(0.6, 0.8, r) * (1 - line), // hall-level summaries
+      line, // station names and equipment
+      machine: sstep(Math.max(1.85, pk * 4.4), Math.max(2.4, pk * 5.6), k), // camera, product, components
     };
   }
 
@@ -117,10 +136,11 @@ class CameraController {
     st.setProperty('--ik', (1 / k).toFixed(4));
     // machine sheets: type grows with the sheet, from 1x to 1.7x
     st.setProperty('--mk', (Math.max(1, Math.min(1.7, k / 2.2)) / k).toFixed(4));
-    st.setProperty('--ms', (Math.max(6, Math.min(15, 13 * k * 0.42)) / (13 * k)).toFixed(3));
+    st.setProperty('--ms', (Math.max(Math.min(6, 34 * k), Math.min(15, 13 * k * 0.42)) / (13 * k)).toFixed(3));
     const level = b.machine > 0.5 ? 'machine' : lod > 0.5 ? 'floor' : b.chain > 0.5 ? 'chain' : 'plant';
     const cl = this.svg.classList;
     cl.toggle('tight', k < 0.5); // halls too narrow for their full names
+    cl.toggle('small', this.narrow && k < 0.34); // a phone showing the whole plant: marks only, no captions
     cl.toggle('is-floor', lod > 0.5);
     cl.toggle('is-plant', lod <= 0.5);
     cl.toggle('is-machine', level === 'machine');
@@ -202,15 +222,24 @@ class CameraController {
   /** Bring one machine and the room around it to fill most of the view. */
   fitStation(id: string, dur?: number) {
     const p = worldPos(id);
-    this.flyTo(this.fitRectCam({ x: p.x - CELL.w / 2 - 14, y: p.y - CELL.h / 2 - 12, w: CELL.w + 28, h: CELL.h + 24 }, 70), dur);
+    // on a phone the machine's sheet takes the full width so its type stays readable
+    const m = this.narrow ? { x: 1, y: 1, pad: 6 } : { x: 14, y: 12, pad: 70 };
+    this.flyTo(this.fitRectCam({ x: p.x - CELL.w / 2 - m.x, y: p.y - CELL.h / 2 - m.y, w: CELL.w + m.x * 2, h: CELL.h + m.y * 2 }, m.pad), dur);
   }
 
   fitPlant(dur?: number) {
-    this.flyTo(this.fitRectCam(PLANT_RECT, 36), dur);
+    this.flyTo(this.fitRectCam(PLANT_RECT, this.edge), dur);
   }
 
   fitHall(id: HallId, dur?: number) {
     const h = HALLS.find((x) => x.id === id)!;
+    if (this.narrow) {
+      // a whole hall does not fit a phone at a size where its stations can be named: show its start and let the person pan
+      const fit = this.fitRectCam({ x: h.x, y: h.y, w: h.w, h: h.h }, 8);
+      const k = Math.max(fit.k, 0.7);
+      this.flyTo({ cx: fit.k >= 0.7 ? fit.cx : h.x + this.W / (2 * k) - 8 / k, cy: h.y + Math.min(h.h / 2, this.H / (2 * k) - 8 / k), k }, dur);
+      return;
+    }
     this.flyTo(this.fitRectCam({ x: h.x - 110, y: h.y - 70, w: h.w + 220, h: h.h + 120 }, 24), dur);
   }
 
@@ -243,7 +272,7 @@ class CameraController {
 
   private clampK(k: number) {
     const pk = this.plantK;
-    return Math.max(pk * 0.52, Math.min(pk * 14, k));
+    return Math.max(pk * 0.52, Math.min(Math.max(pk * 14, 3.4), k));
   }
 
   private onWheel = (e: WheelEvent) => {
@@ -260,16 +289,42 @@ class CameraController {
     this.apply();
   };
 
+  private mid(a: { x: number; y: number }, b: { x: number; y: number }) {
+    const rect = this.host!.getBoundingClientRect();
+    return { x: (a.x + b.x) / 2 - rect.left, y: (a.y + b.y) / 2 - rect.top };
+  }
+
   private onDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const el = e.target as Element;
     if (el.closest('.map-ui')) return;
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pointers.size === 2) {
+      // second finger down: pinch around the point between them
+      const [a, b] = [...this.pointers.values()];
+      const m = this.mid(a, b);
+      const w = this.screenToWorld(m.x, m.y);
+      cancelAnimationFrame(this.raf);
+      this.pinch = { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), k: this.cam.k, wx: w.x, wy: w.y };
+      this.drag = null;
+      return;
+    }
     this.drag = { x: e.clientX, y: e.clientY, cx: this.cam.cx, cy: this.cam.cy, moved: false, id: e.pointerId };
   };
 
   private onMove = (e: PointerEvent) => {
+    if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pinch && this.pointers.size >= 2) {
+      const [a, b] = [...this.pointers.values()];
+      const m = this.mid(a, b);
+      const k = this.clampK((this.pinch.k * Math.hypot(a.x - b.x, a.y - b.y)) / this.pinch.d);
+      this.cam = { cx: this.pinch.wx - (m.x - this.W / 2) / k, cy: this.pinch.wy - (m.y - this.H / 2) / k, k };
+      this.lastDragAt = performance.now();
+      this.apply();
+      return;
+    }
     const d = this.drag;
-    if (!d) return;
+    if (!d || d.id !== e.pointerId) return;
     const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 5) return;
@@ -277,12 +332,23 @@ class CameraController {
       d.moved = true;
       cancelAnimationFrame(this.raf);
       this.svg?.classList.add('dragging');
-      }
+    }
     this.cam = { ...this.cam, cx: d.cx - dx / this.cam.k, cy: d.cy - dy / this.cam.k };
     this.apply();
   };
 
-  private onUp = () => {
+  private onUp = (e: PointerEvent) => {
+    this.pointers.delete(e.pointerId);
+    if (this.pinch) {
+      if (this.pointers.size < 2) {
+        // one finger left: carry on as a pan from where it is now
+        this.pinch = null;
+        this.lastDragAt = performance.now();
+        const rest = [...this.pointers.entries()][0];
+        this.drag = rest ? { x: rest[1].x, y: rest[1].y, cx: this.cam.cx, cy: this.cam.cy, moved: true, id: rest[0] } : null;
+      }
+      return;
+    }
     if (this.drag?.moved) this.lastDragAt = performance.now();
     this.drag = null;
     this.svg?.classList.remove('dragging');

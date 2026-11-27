@@ -109,6 +109,14 @@ A healthy plant has no colour on it at all. Colour is reserved: red is a flaw th
 <br/><sub>The plant on a good day: eight halls, 40 machines, 37 cameras, nothing in colour.</sub>
 </p>
 
+### On a phone
+
+The same map works by touch: pinch to move between altitudes, drag to pan. The side rail becomes a bar under the map with the three headline figures; tap it for the full panel. Tapping a machine travels to it, and its sheet opens full-screen from there.
+
+<p align="center">
+<img src="docs/shots/phone.jpg" width="100%" alt="Four phone screens: the whole plant, the panel opened during an incident, a machine with its live camera, and the full station sheet" />
+</p>
+
 ### The plant is laid out the way real ones are
 
 The fictional pump plant borrows its structure from how the Nordic manufacturers behind this challenge build things: goods in and incoming inspection; **parallel machining lines per component** (housings on one, shafts on another, the way an engine plant runs separate block and crankshaft lines); heat and surface treatment; a **sub-assembly shop** (motors) feeding a takt-driven main line at a marriage point; **end-of-line test cells with a rework loop**; dispatch. Utilities sit in the middle and serve all of it, which is why one clogged compressor filter can show up in five machines at once.

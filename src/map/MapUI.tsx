@@ -20,6 +20,7 @@ export function MapUI() {
       <Ladder />
       <Guide />
       <Controls />
+      <OpenSheet />
       <Tooltip />
     </div>
   );
@@ -61,6 +62,19 @@ function goTo(level: Level) {
     const pool = ui.focusHall ? STATIONS.filter((s) => s.hall === ui.focusHall) : STATIONS.filter((s) => s.hall === worst().hall);
     camera.fitStation(sel?.id ?? ui.focusStation ?? pool.sort((a, b) => score(a.id) - score(b.id))[0].id);
   }
+}
+
+/** Phones: tapping a machine travels to it; this opens its full sheet. */
+function OpenSheet() {
+  const level = useUI((s) => s.level);
+  const id = useUI((s) => s.focusStation);
+  const selected = useUI((s) => s.selected);
+  if (level !== 'machine' || !id || selected) return null;
+  return (
+    <button className="map-ui open-sheet btn solid" onClick={() => useUI.getState().select(id)}>
+      {STATION_BY_ID[id].name}: open sheet
+    </button>
+  );
 }
 
 const GUIDE: Record<Level, string> = {
