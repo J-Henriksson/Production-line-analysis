@@ -2,7 +2,7 @@
 // Turns a scenario's causal steps into live state, map geometry and reach figures.
 
 import {
-  DOWNSTREAM, FLOWS, HALLS, LINKS, SERVICES, STATIONS, STATION_BY_ID, flowPoints, hallOfNode, linkPoints, worldPos,
+  DOWNSTREAM, FIELD_COST, FLOWS, HALLS, LINKS, SERVICES, STATIONS, STATION_BY_ID, flowPoints, hallOfNode, linkPoints, worldPos,
   type HallId, type Pt,
 } from '../data/plant';
 import type { RippleStep, Scenario } from '../data/scenarios';
@@ -166,4 +166,23 @@ export const BLAST = STATIONS.map((d) => {
 }).sort((a, b) => b.stations - a.stations);
 
 export const stepUnits = (s: RippleStep) => s.units ?? 0;
+
+/** What each stop of a flaw puts at stake: the suspect units there, at what a part is worth there. */
+export function stepStake(sc: Scenario, step: RippleStep) {
+  if (step.node === 'CUST') return sc.impact.field * FIELD_COST;
+  return stepUnits(step) * (STATION_BY_ID[step.node]?.value ?? 0);
+}
+
+/** SEK at risk right now. It climbs toward the incident's full exposure as each stop is reached. */
+export function atRisk(sc: Scenario, states: StepState[]) {
+  let all = 0;
+  let landed = 0;
+  sc.steps.forEach((step, i) => {
+    const v = stepStake(sc, step);
+    all += v;
+    if (isHit(states[i])) landed += v;
+    else if (states[i] === 'exposed') landed += v * 0.25;
+  });
+  return all ? sc.impact.exposure * Math.min(1, landed / all) : 0;
+}
 export const ladderSek = (sc: Scenario) => sc.ladder.map((r) => r.per * r.units);

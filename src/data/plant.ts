@@ -48,6 +48,10 @@ export interface StationDef {
   /** A machine with no product of its own (compressors, coolant): health only, no camera. */
   machineOnly?: boolean;
   supplies?: Service;
+  /** SEK: what one part is worth as it leaves this station (material plus all work so far). */
+  value: number;
+  /** An inspection or test station: its job is to stop flaws, not to add to the part. */
+  gate: boolean;
 }
 
 export interface PortDef {
@@ -158,7 +162,24 @@ export const HALLS: HallDef[] = [
   },
 ];
 
-const S = (d: Omit<StationDef, 'health'> & { health?: number }): StationDef => ({ health: 0.965, ...d });
+// Value of one part as it leaves each station, in SEK. A housing casting arrives worth 310 and is worth
+// 1,000 once machined and coated; a finished, tested, packed pump is worth 3,840. This is why the same
+// flaw costs more the further it travels: more work has been put into the part it ruins.
+const VALUE: Record<string, number> = {
+  A1: 1150, A2: 310, A3: 15, A4: 120, A5: 1150,
+  B1: 520, B2: 520, B3: 760, B4: 800, B5: 820, B6: 140, B7: 190, B8: 260, B9: 300,
+  C1: 840, C2: 960, C3: 990, C4: 1000,
+  G1: 900, G2: 1050, G3: 1500, G4: 1560,
+  D1: 1180, D2: 1260, D3: 1720, D4: 3400, D5: 3460, D6: 3480,
+  E1: 3560, E2: 3640, E3: 3700, E4: 3720, E5: 3560,
+  F1: 3740, F2: 3800, F3: 3820, F4: 3840,
+};
+const GATES = new Set(['A2', 'A3', 'A4', 'B5', 'C4', 'G4', 'D6', 'E1', 'E2', 'E3', 'E4']);
+/** What a flaw costs per pump once it has left the plant: a service visit and parts. */
+export const FIELD_COST = 1800;
+export const PUMP_VALUE = 3840;
+
+const S = (d: Omit<StationDef, 'health' | 'value' | 'gate'> & { health?: number }): StationDef => ({ health: 0.965, value: VALUE[d.id] ?? 0, gate: GATES.has(d.id), ...d });
 
 export const STATIONS: StationDef[] = [
   // A — Goods In & Incoming QC
@@ -505,6 +526,8 @@ function addEdge(a: string, b: string) {
 }
 for (const f of FLOWS) if (!f.rework) addEdge(f.from, f.to);
 for (const l of LINKS) if (!l.rework) addEdge(l.from, l.to);
+const radjAll: Record<string, string[]> = {};
+for (const e of [...FLOWS, ...LINKS]) (radjAll[e.to] ??= []).push(e.from);
 
 function walk(start: string, g: Record<string, string[]>) {
   const seen = new Set<string>();
@@ -524,6 +547,26 @@ for (const s of STATIONS) {
   DOWNSTREAM[s.id] = walk(s.id, adj);
   UPSTREAM[s.id] = walk(s.id, radj);
 }
+
+/** Value riding on a conveyor or link: what the part is worth where it came from. */
+const valueMemo: Record<string, number> = {};
+// Kitting sends different things down each lane, so those lanes carry their own values.
+const LANE_VALUE: Record<string, number> = { 'A.outB': 430, 'A.outG': 710, 'A.outD': 205 };
+export function valueOfNode(id: string): number {
+  if (LANE_VALUE[id] != null) return LANE_VALUE[id];
+  if (STATION_BY_ID[id]) return STATION_BY_ID[id].value;
+  if (id === 'SUP') return 60;
+  if (valueMemo[id] != null) return valueMemo[id];
+  valueMemo[id] = 0; // guards the rework loops
+  let v = 0;
+  for (const n of radjAll[id] ?? []) v = Math.max(v, valueOfNode(n));
+  valueMemo[id] = v;
+  return v;
+}
+/** Value carried on the stretch from one node to the next. */
+export const edgeValue = (from: string, to: string) => LANE_VALUE[to] ?? valueOfNode(from);
+/** Line weight in screen pixels for a part of this value. Square root, so a 3,840 pump is not 60x a casting. */
+export const weightOf = (value: number) => 1 + 3.6 * Math.sqrt(Math.max(0, value) / PUMP_VALUE);
 
 for (const sv of SERVICES) {
   const users = STATIONS.filter((s) => s.hall === sv.hall && sv.uses.includes(s.equip));

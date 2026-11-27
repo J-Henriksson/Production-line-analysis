@@ -11,6 +11,16 @@ export const LEVELS: { id: Level; label: string; hint: string }[] = [
 ];
 export type Page = 'plant' | 'ripple' | 'architecture';
 export type Media = 'camera' | 'model';
+export type Theme = 'light' | 'dark';
+const savedTheme = (): Theme => {
+  const q = new URLSearchParams(location.search).get('theme');
+  if (q === 'dark' || q === 'light') return q;
+  try {
+    return localStorage.getItem('inspektor-theme') === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+};
 
 const PAGES: Page[] = ['plant', 'ripple', 'architecture'];
 export const pageFromHash = (): Page => {
@@ -29,6 +39,7 @@ interface UIState {
   focusStation: string | null; // the machine under the centre of the view at machine level
   pins: boolean; // numbered ripple pins on the map
   media: Media;
+  theme: Theme;
   hover: { id: string; x: number; y: number } | null;
   setPage: (p: Page) => void;
   select: (id: string | null) => void;
@@ -38,6 +49,7 @@ interface UIState {
   setLevel: (l: Level, hall: HallId | null, station?: string | null) => void;
   setPins: (v: boolean) => void;
   setMedia: (m: Media) => void;
+  setTheme: (t: Theme) => void;
   setHover: (h: UIState['hover']) => void;
 }
 
@@ -52,6 +64,7 @@ export const useUI = create<UIState>((set, get) => ({
   focusStation: null,
   pins: true,
   media: 'camera',
+  theme: savedTheme(),
   hover: null,
   setPage: (page) => {
     if (location.hash !== `#/${page}`) history.replaceState(null, '', `${location.pathname}${location.search}#/${page}`);
@@ -67,5 +80,13 @@ export const useUI = create<UIState>((set, get) => ({
   },
   setPins: (pins) => set({ pins }),
   setMedia: (media) => set({ media }),
+  setTheme: (theme) => {
+    try {
+      localStorage.setItem('inspektor-theme', theme);
+    } catch {
+      /* private mode: the choice just will not persist */
+    }
+    set({ theme });
+  },
   setHover: (hover) => set({ hover }),
 }));

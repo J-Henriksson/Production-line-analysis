@@ -16,12 +16,24 @@ export const Defs = memo(function Defs() {
   );
 });
 
+// drafting grid: 20 m squares across the sheet, 5 m squares inside the fence
+const GRID = [
+  ...Array.from({ length: 26 }, (_, i) => `M${-2200 + i * 200} -600V2000`),
+  ...Array.from({ length: 14 }, (_, i) => `M-2200 ${-600 + i * 200}H2800`),
+].join('');
+const FINE = [
+  ...Array.from({ length: Math.floor(SITE_RECT.w / 50) }, (_, i) => `M${SITE_RECT.x + (i + 1) * 50} ${SITE_RECT.y}v${SITE_RECT.h}`),
+  ...Array.from({ length: Math.floor(SITE_RECT.h / 50) }, (_, i) => `M${SITE_RECT.x} ${SITE_RECT.y + (i + 1) * 50}h${SITE_RECT.w}`),
+].join('');
+
 export const Ground = memo(function Ground() {
   const s = SITE_RECT;
   return (
     <g className="ground">
       <rect x={-3000} y={-3000} width={8500} height={7500} className="g-page" />
+      <path d={GRID} className="g-grid" />
       <rect x={s.x} y={s.y} width={s.w} height={s.h} className="g-site" />
+      <path d={FINE} className="g-grid fine" />
       <rect x={s.x} y={s.y} width={s.w} height={s.h} className="g-bound" />
 
       {/* drawing furniture */}

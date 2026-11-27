@@ -8,13 +8,26 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { STATION_BY_ID, type StationDef } from '../data/plant';
 import { topDefect, useSim } from '../sim/store';
+import { useUI } from '../sim/ui';
 import { VH, VW, createScene, drawDets, drawHeat } from './scenes';
 
-const INK = 0x15191c;
-const SHEET = 0xf7f8f5;
-const STEEL = 0xe3e6e1;
-const RULE = 0xb9beb8;
-const RED = 0xc8201a;
+// drawn in the colours of the page, read when the model is built
+let INK = 0x15191c;
+let SHEET = 0xf7f8f5;
+let STEEL = 0xe3e6e1;
+let RULE = 0xb9beb8;
+let RULE2 = 0xd7dad5;
+let RED = 0xc8201a;
+function readPalette() {
+  const css = getComputedStyle(document.documentElement);
+  const hex = (name: string) => new THREE.Color(css.getPropertyValue(name).trim()).getHex();
+  INK = hex('--ink');
+  SHEET = hex('--paper');
+  STEEL = hex('--equip');
+  RULE = hex('--rule');
+  RULE2 = hex('--rule-2');
+  RED = hex('--red');
+}
 
 const SW = 9.6; // work surface, world units
 const SD = 5.4;
@@ -122,12 +135,14 @@ function buildRig(def: StationDef, root: THREE.Group): Tick {
 }
 
 export default function StationTwin({ stationId }: { stationId: string }) {
+  const theme = useUI((s) => s.theme);
   const hostRef = useRef<HTMLDivElement>(null);
   const [flat, setFlat] = useState(false); // no WebGL: show the scene as a plain picture
 
   useEffect(() => {
     const host = hostRef.current!;
     const def = STATION_BY_ID[stationId];
+    readPalette();
 
     // the live work-surface picture
     const tex2d = document.createElement('canvas');
@@ -191,7 +206,7 @@ export default function StationTwin({ stationId }: { stationId: string }) {
     renderer.domElement.addEventListener('pointerdown', stopSpin);
     renderer.domElement.addEventListener('wheel', stopSpin, { passive: true });
 
-    const grid = new THREE.GridHelper(40, 40, RULE, 0xd7dad5);
+    const grid = new THREE.GridHelper(40, 40, RULE, RULE2);
     scene.add(grid);
 
     const root = new THREE.Group();
@@ -272,7 +287,7 @@ export default function StationTwin({ stationId }: { stationId: string }) {
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [stationId]);
+  }, [stationId, theme]);
 
   return (
     <div className="twin">

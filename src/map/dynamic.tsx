@@ -5,15 +5,16 @@
 import { memo, useMemo, type ReactNode } from 'react';
 import {
   CELL, CHAIN, DOWNSTREAM, EXTERNALS, EXT_BY_ID, FLOWS, HALLS, HALL_BY_ID, LINKS, ORG, PORT_BY_ID, SERVICES, SITE_RECT, STATIONS, STATION_BY_ID,
-  flowPoints, linkPoints, polyLength, roundedPath, serviceUsers, worldPos,
+  edgeValue, flowPoints, linkPoints, polyLength, roundedPath, serviceUsers, valueOfNode, weightOf, worldPos,
   type ChainNode, type HallId, type Pt, type StationDef,
 } from '../data/plant';
 import { FEEDS, feedUrl } from '../data/feeds';
 import {
-  activeIncidents, allHallSummaries, components, nodeState, oee, plantOEE, topDefect, useSim,
+  activeIncidents, allHallSummaries, components, lostToday, nodeState, oee, plantOEE, topDefect, useSim,
   type MachState, type NodeState, type StationRT,
 } from '../sim/store';
-import { isHit, pathBetween, stepFrom, stepStates, type StepState } from '../sim/ripple';
+import { atRisk, isHit, pathBetween, stepFrom, stepStates, type StepState } from '../sim/ripple';
+import { sek } from '../sim/money';
 import { useUI } from '../sim/ui';
 import { camera } from './camera';
 
@@ -89,18 +90,25 @@ export function ChainLayer() {
   const incidents = useSim((s) => s.incidents);
   const st = useSim((s) => s.st);
   const support = useSim((s) => s.support);
-  const marks = useMemo(() => {
+  const { m: marks, money, risk } = useMemo(() => {
+    let risk = 0;
+    const money: Record<string, number> = {};
     const m: Record<string, StepState> = {};
     for (const { sc, inc } of activeIncidents(incidents)) {
       const states = stepStates(sc, inc, st, support);
+      risk += atRisk(sc, states);
       sc.steps.forEach((step, i) => {
-        if (step.chain) m[step.chain] = states[i];
+        if (step.chain) {
+          m[step.chain] = states[i];
+          money[step.chain] = atRisk(sc, states);
+        }
         if (step.node === 'CUST' && (states[i] === 'breach' || states[i] === 'exposed')) for (const n of CHAIN) if (n.side === 'out') m[n.id] = m[n.id] === 'breach' ? 'breach' : states[i];
       });
     }
-    return m;
+    return { m, money, risk };
   }, [incidents, st, support]);
   const { oee: o } = plantOEE(st);
+  const lost = lostToday(st);
   const qi = useSim((s) => s.plantHist[s.plantHist.length - 1]);
   return (
     <g className="chain-layer">
@@ -114,7 +122,7 @@ export function ChainLayer() {
               <rect x={-9} y={-9} width={18} height={18} className="cn-box" />
               <text x={17} y={-9} className="cn-name">{n.name}</text>
               <text x={17} y={17} className="cn-sub">{n.sub}</text>
-              {s && <text x={17} y={31} className="cn-state">{s === 'cause' ? 'cause of an open incident' : s === 'breach' ? 'complaints tied to an open incident' : 'exposed'}</text>}
+              {s && <text x={17} y={31} className="cn-state">{s === 'cause' ? `cause of an open flaw · SEK ${sek(money[n.id] ?? 0)} at risk` : s === 'breach' ? 'complaints tied to an open flaw' : 'exposed'}</text>}
             </Scr>
           </g>
         );
@@ -123,7 +131,7 @@ export function ChainLayer() {
       <Scr x={GATE_X} y={EXT_BY_ID.CUST.y} className="cn-cap"><text x={10} y={-10}>outbound</text></Scr>
       <Scr x={SITE_RECT.x} y={SITE_RECT.y} className="plant-cap">
         <text y={-34} className="pc-name">{ORG.site}</text>
-        <text y={-14} className="pc-sub">quality {(qi * 100).toFixed(1)} · OEE {pct(o)} % · {HALLS.length} halls · {STATIONS.length} machines</text>
+        <text y={-14} className="pc-sub">quality {(qi * 100).toFixed(1)} · OEE {pct(o)} % · lost today SEK {sek(lost)}<tspan className={risk ? 'pc-risk' : ''}> · at risk SEK {sek(risk)}</tspan></text>
       </Scr>
     </g>
   );
@@ -140,9 +148,10 @@ interface EdgeProps {
   big?: boolean;
   rework?: boolean;
   reach?: boolean;
+  w: number; // line weight in pixels: what a part is worth on this stretch
 }
 
-const Edge = memo(function Edge({ id, pts, state, big, rework, reach }: EdgeProps) {
+const Edge = memo(function Edge({ id, pts, state, big, rework, reach, w }: EdgeProps) {
   const d = roundedPath(pts, big ? 14 : 8);
   const len = polyLength(pts);
   const dur = Math.max(1.8, len / (big ? 54 : 34));
@@ -153,7 +162,7 @@ const Edge = memo(function Edge({ id, pts, state, big, rework, reach }: EdgeProp
   return (
     <g className={`edge e-${state} ${big ? 'big' : ''} ${rework ? 'rework' : ''} ${reach ? 'rc' : ''}`}>
       <path d={d} className="belt" />
-      <path d={d} id={pid} className="line" />
+      <path d={d} id={pid} className="line" style={{ strokeWidth: w }} />
       {!rework || state !== 'ok'
         ? Array.from({ length: n }, (_, i) => (
             <rect key={`${state}-${i}`} x={-pw / 2} y={-ph / 2} width={pw} height={ph} className={`part ${state !== 'ok' && i % 2 === 0 ? 'bad' : ''}`}>
@@ -175,7 +184,7 @@ export function FlowsLayer() {
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group" data-hall={h.id}>
           {FLOWS.filter((f) => (STATION_BY_ID[f.from]?.hall ?? PORT_BY_ID[f.from]?.hall) === h.id).map((f, i) => (
-            <Edge key={`${f.from}-${f.to}-${i}`} id={`${f.from}-${f.to}`.replace(/\./g, '_')} pts={flowPoints(f)} state={out[f.from] ?? 'ok'} rework={f.rework} reach={!!hv && !f.rework && (f.from === hv.id || hv.set.has(f.from))} />
+            <Edge key={`${f.from}-${f.to}-${i}`} id={`${f.from}-${f.to}`.replace(/\./g, '_')} pts={flowPoints(f)} state={out[f.from] ?? 'ok'} rework={f.rework} reach={!!hv && !f.rework && (f.from === hv.id || hv.set.has(f.from))} w={f.rework ? 1.25 : weightOf(edgeValue(f.from, f.to))} />
           ))}
         </g>
       ))}
@@ -192,10 +201,10 @@ export function LinksLayer() {
         const state = out[l.from] ?? 'ok';
         return (
           <g key={l.id}>
-            <Edge id={`L-${l.id}`} pts={linkPoints(l)} state={state} big rework={l.rework} reach={!!hv && !l.rework && hv.set.has(l.from)} />
+            <Edge id={`L-${l.id}`} pts={linkPoints(l)} state={state} big rework={l.rework} reach={!!hv && !l.rework && hv.set.has(l.from)} w={l.rework ? 1.25 : weightOf(valueOfNode(l.from))} />
             {l.labelAt && (
               <Scr x={l.labelAt[0]} y={l.labelAt[1]} className={`link-label lv-plant e-${state}`}>
-                <text textAnchor="middle" y={3}>{l.label}</text>
+                <text textAnchor="middle" y={3}>{l.label}{!l.rework && <tspan className="ll-v" dx={7}>SEK {sek(valueOfNode(l.from))} each</tspan>}</text>
               </Scr>
             )}
           </g>
@@ -268,9 +277,11 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
     dy = -2;
     anchor = 'start';
   }
+  // a process step is a square; an inspection gate is a diamond, as on a flowchart
+  const F = def.gate ? R * 0.84 : R;
   return (
     <g
-      className={`stn st-${state} m-${mach} ${selected ? 'selected' : ''} ${reach ? 'rc' : ''}`}
+      className={`stn st-${state} m-${mach} ${def.gate ? 'gate' : ''} ${selected ? 'selected' : ''} ${reach ? 'rc' : ''}`}
       data-id={def.id}
       onClick={(e) => {
         if (camera.wasDrag()) return;
@@ -282,8 +293,8 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
     >
       <g className="mk" style={{ transform: `translate(${x}px, ${y}px) scale(var(--ms))` }}>
         <circle r={R + 12} className="hit" />
-        {(state === 'alert' || mach === 'fault') && <rect x={-R} y={-R} width={R * 2} height={R * 2} className="ping" />}
-        <rect x={-R} y={-R} width={R * 2} height={R * 2} className="mach" />
+        {(state === 'alert' || mach === 'fault') && <rect x={-F} y={-F} width={F * 2} height={F * 2} className="ping" transform={def.gate ? 'rotate(45)' : undefined} />}
+        <rect x={-F} y={-F} width={F * 2} height={F * 2} className="mach" transform={def.gate ? 'rotate(45)' : undefined} />
         {def.machineOnly ? (
           <path d="M-6 -3.5H6M-6 3.5H6" className="util-mark" />
         ) : state === 'alert' ? (
@@ -307,6 +318,7 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
         <text y={dy + 13} textAnchor={anchor} className="m">
           {!def.machineOnly && <tspan className="c">{conf.toFixed(3)}</tspan>}
           <tspan dx={def.machineOnly ? 0 : 7} className="h">{pct(health)} %</tspan>
+          {!def.machineOnly && <tspan dx={7} className="v">SEK {sek(def.value)}</tspan>}
         </text>
       </Scr>
     </g>
@@ -379,11 +391,12 @@ const MachineCell = memo(function MachineCell({ def, r, defect }: { def: Station
           )}
           <rect x={cr.x} y={cr.y} width={cr.w} height={cr.h} className="mc-cam" />
           <Scr sheet x={cr.x + cr.w + 4} y={top + 2} className="mc-prod">
-            <text y={12} className="mc-l">Product</text>
+            <text y={12} className="mc-l">Product<tspan dx={8} className="mc-worth">SEK {sek(def.value)} each</tspan></text>
             <text y={36} className="mc-big">{r.conf.toFixed(3)}</text>
             <text y={51} className="mc-cap">quality confidence</text>
             <text y={70} className="mc-cls">{state === 'alert' || state === 'warn' ? defect : def.classes[0]}</text>
             <text y={85} className="mc-cap">{rate.toFixed(1)} % defects today</text>
+            <text y={101} className="mc-money">SEK {sek(r.lost)} lost here today</text>
           </Scr>
         </>
       )}
@@ -486,7 +499,8 @@ export function HallLayer() {
             <Scr x={h.x + h.w} y={h.y} className="hh-r lv-nochain">
               <text x={-9} y={22} textAnchor="end">
                 {note && <tspan className="hh-note">{note}</tspan>}
-                {h.id !== 'U' && <tspan dx={note ? 10 : 0} className="hh-qi">Q {(s.qi * 100).toFixed(1)}</tspan>}
+                {s.lost >= 1 && <tspan dx={note ? 10 : 0} className="hh-lost">−{sek(s.lost)}</tspan>}
+                {h.id !== 'U' && <tspan dx={8} className="hh-qi">Q {(s.qi * 100).toFixed(1)}</tspan>}
                 <tspan dx={8} className={`hh-oee ${note ? 'has-note' : ''}`}>{h.id === 'U' ? `health ${pct(s.health)}` : `OEE ${pct(s.oee)}`}</tspan>
               </text>
             </Scr>

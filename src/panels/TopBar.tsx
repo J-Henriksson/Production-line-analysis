@@ -14,6 +14,7 @@ export function TopBar() {
   const page = useUI((s) => s.page);
   const setPage = useUI((s) => s.setPage);
   const scenariosOpen = useUI((s) => s.scenariosOpen);
+  const theme = useUI((s) => s.theme);
   const open = useSim((s) => Object.values(s.incidents).filter((i) => i.resolvedAt == null).length);
   return (
     <header className="top">
@@ -36,6 +37,9 @@ export function TopBar() {
       </div>
       <Clock />
       <Threshold />
+      <button className="top-theme" onClick={() => useUI.getState().setTheme(theme === 'light' ? 'dark' : 'light')} title="Switch between light and dark (T)">
+        <i className={theme} />{theme === 'light' ? 'Dark mode' : 'Light mode'}
+      </button>
       <div className="top-pop">
         <button className={`btn line ${scenariosOpen ? 'on' : ''}`} onClick={() => useUI.getState().setScenarios(!scenariosOpen)} title="Demo scenarios (D)">
           Scenarios

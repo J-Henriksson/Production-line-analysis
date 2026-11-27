@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import {
-  CAMS, COMPONENTS, DOWNSTREAM, HALLS, STATIONS, STATION_BY_ID, stationsOf,
+  CAMS, COMPONENTS, DOWNSTREAM, HALLS, PUMP_VALUE, STATIONS, STATION_BY_ID, stationsOf,
   type CompDef, type HallId, type StationDef,
 } from '../data/plant';
 import { SCENARIOS, SCENARIO_BY_ID, type Scenario } from '../data/scenarios';
@@ -15,6 +15,12 @@ export const M_FAULT = 0.74;
 export const TICK = 0.5; // seconds per sim tick
 export const HIST = 240; // samples kept (2 min)
 const FORECAST_WINDOW = 28;
+/** Share of a part's value lost when it is found defective (the rest is recovered by rework). */
+const SCRAP = 0.5;
+/** What catching a flaw at a station saves: the work that would otherwise have been built on top of it. */
+const catchSaves = (def: StationDef) => Math.max(0, PUMP_VALUE - def.value) * SCRAP;
+/** Saved through quality control this year, up to the start of today's shift. */
+export const SAVED_BEFORE_TODAY = 14_180_000;
 export const TIME_SCALE = 14; // sim-seconds per real second, for forecast ETAs
 
 export interface StationRT {
@@ -36,6 +42,8 @@ export interface StationRT {
   meff: number; // how far below normal the machine is running
   mcomp: string | null; // the component responsible
   mstatus: MachState;
+  lost: number; // SEK lost here today: scrap and rework at this station's part value, plus slow running
+  saved: number; // SEK saved here today: flaws caught at this station instead of at the end of the line
 }
 
 export interface IncidentRT {
@@ -76,7 +84,6 @@ interface SimState {
   log: LogLine[];
   plantHist: number[];
   units: number;
-  copq: number;
   avoided: number;
   support: number;
   auto: boolean;
@@ -137,6 +144,8 @@ function initStations(): Record<string, StationRT> {
       meff: 0,
       mcomp: null,
       mstatus: 'ok',
+      lost: Math.round((1 - s.baseline) * s.uph * 0.6) * s.value * SCRAP,
+      saved: s.machineOnly ? 0 : Math.round((1 - s.baseline) * s.uph * 0.6) * catchSaves(s),
     };
   }
   return out;
@@ -222,7 +231,6 @@ const initial = () => {
     log: [] as LogLine[],
     plantHist: initPlantHist(st),
     units: 1842,
-    copq: 184_300,
     avoided: 0,
     support: 3,
     autoFired: false,
@@ -293,10 +301,13 @@ export const useSim = create<SimState>((set, get) => ({
       const surprise = clamp(0.05 + Math.max(0, def.baseline - conf) * 2.6 + Math.abs(noise) * 2 + Math.random() * 0.03, 0, 0.99);
       const pDef = clamp((1 - conf) * 0.9, 0, 1);
       const inspectedInc = (def.uph / 3600) * TICK * TIME_SCALE * 0.4;
-      const defects = prev.defects + (Math.random() < pDef * inspectedInc ? 1 : 0);
+      const hitNow = !def.machineOnly && Math.random() < pDef * inspectedInc;
+      const defects = prev.defects + (hitNow ? 1 : 0);
 
       const hitAt = Math.max(eff, meff) > 0.015 ? prev.hitAt ?? t : Math.max(eff, meff) < 0.004 ? null : prev.hitAt;
-      st[def.id] = { conf, noise, hist, status, risk: false, forecast, surprise, defects, inspected: prev.inspected + inspectedInc, effect: eff, hitAt, health, hNoise, hHist, meff, mcomp: mcomps[def.id] ?? null, mstatus };
+      // a defect found here costs what the part is worth here; a machine below par costs output
+      const lost = prev.lost + (hitNow ? def.value * SCRAP : 0) + (meff > 0.03 ? meff * def.uph * (def.value || 900) * 0.0012 : 0);
+      st[def.id] = { conf, noise, hist, status, risk: false, forecast, surprise, defects, inspected: prev.inspected + inspectedInc, effect: eff, hitAt, health, hNoise, hHist, meff, mcomp: mcomps[def.id] ?? null, mstatus, lost, saved: prev.saved + (hitNow ? catchSaves(def) : 0) };
       if (!def.machineOnly) sum += conf;
 
       // transitions → alerts
@@ -357,7 +368,6 @@ export const useSim = create<SimState>((set, get) => ({
     plantHist.push(sum / CAMS.length);
 
     const totalUph = CAMS.reduce((a, d) => a + d.uph, 0) / 7;
-    const alertCount = STATIONS.filter((d) => st[d.id].status === 'alert' || st[d.id].mstatus === 'fault').length;
 
     let autoFired = s.autoFired;
     let incidents = s.incidents;
@@ -376,7 +386,6 @@ export const useSim = create<SimState>((set, get) => ({
       plantHist,
       support,
       units: s.units + (totalUph / 3600) * TICK * TIME_SCALE * 0.3,
-      copq: s.copq + (alertCount * 38 + 1.6) * TICK * 4,
     });
   },
 
@@ -464,6 +473,7 @@ export interface HallSummary {
   oee: number;
   health: number;
   faults: number;
+  lost: number;
   qi: number;
   state: NodeState;
   alerts: number;
@@ -485,6 +495,7 @@ export function hallSummary(id: HallId, st: Record<string, StationRT>): HallSumm
   let o = 0;
   let h = 0;
   let faults = 0;
+  let lostSum = 0;
   for (const d of list) {
     const r = st[d.id];
     if (!d.machineOnly) {
@@ -493,6 +504,7 @@ export function hallSummary(id: HallId, st: Record<string, StationRT>): HallSumm
     }
     o += oee(d, r).oee;
     h += r.health;
+    lostSum += r.lost;
     minConf = Math.min(minConf, r.conf);
     if (r.mstatus === 'fault') faults++;
     if (r.status === 'alert') alerts++;
@@ -501,11 +513,25 @@ export function hallSummary(id: HallId, st: Record<string, StationRT>): HallSumm
     if (r.forecast != null) forecasts++;
   }
   const state: NodeState = alerts || faults ? 'alert' : warns ? 'warn' : risks ? 'risk' : 'ok';
-  return { id, qi: cams ? sum / cams : 1, oee: o / list.length, health: h / list.length, faults, state, alerts, warns, risks, forecasts, minConf };
+  return { id, qi: cams ? sum / cams : 1, oee: o / list.length, health: h / list.length, faults, lost: lostSum, state, alerts, warns, risks, forecasts, minConf };
 }
 
 export function allHallSummaries(st: Record<string, StationRT>) {
   return Object.fromEntries(HALLS.map((h) => [h.id, hallSummary(h.id, st)])) as Record<HallId, HallSummary>;
+}
+
+/** SEK lost today across a set of stations (the whole plant by default). */
+export function lostToday(st: Record<string, StationRT>, list: StationDef[] = STATIONS) {
+  let v = 0;
+  for (const d of list) v += st[d.id].lost;
+  return v;
+}
+
+/** SEK saved through quality control today: flaws caught where they started, plus incidents stopped by an approved fix. */
+export function savedToday(st: Record<string, StationRT>, avoided: number) {
+  let v = avoided;
+  for (const d of STATIONS) v += st[d.id].saved;
+  return v;
 }
 
 export function plantOEE(st: Record<string, StationRT>) {

@@ -10,7 +10,7 @@ import { useEffect, useRef } from 'react';
 import { HALLS, STATIONS, STATION_BY_ID, stationsOf } from '../data/plant';
 import { SCENARIO_BY_ID, type Scenario } from '../data/scenarios';
 import { HIST, TICK, TIME_SCALE, activeIncidents, nodeState, useSim } from '../sim/store';
-import { BLAST, STEP_LABEL, isHit, plantReach, stepFrom, stepStates } from '../sim/ripple';
+import { BLAST, STEP_LABEL, atRisk, isHit, plantReach, stepFrom, stepStates } from '../sim/ripple';
 import { selectStation } from '../map/dynamic';
 import { SOURCE } from '../panels/CaseFile';
 import { ReachStrip, fmtSEK } from '../panels/Rail';
@@ -49,7 +49,7 @@ export function Ripple() {
   const open = activeIncidents(incidents);
   const withStates = open.map(({ sc, inc }) => ({ sc, inc, states: stepStates(sc, inc, st, support) }));
   const reach = plantReach(st, withStates);
-  const sek = open.reduce((a, { sc }) => a + sc.impact.exposure, 0);
+  const sek = withStates.reduce((a, { sc, states }) => a + atRisk(sc, states), 0);
   const calm = reach.hit === 0 && reach.exposed === 0;
 
   return (
@@ -58,7 +58,7 @@ export function Ripple() {
         <div className="pg-title">
           <h1>Ripple</h1>
           <p>
-            A flaw rarely stays where it starts. Each row is one machine, in the order parts move through the plant. Red is the product drifting from its own normal; the ink line under it is the machine doing the same. A spreading problem reads as a stain stepping down the page.
+            A flaw rarely stays where it starts. Each row is one machine, in the order parts move through the plant. Colour is the product drifting from its own normal; the thin line under it is the machine doing the same. A spreading problem reads as a stain stepping down the page.
           </p>
         </div>
         <div className="pg-reach">
@@ -67,7 +67,7 @@ export function Ripple() {
             <div className={reach.hit ? 'bad' : ''}><dd>{reach.hit}</dd><dt>machines affected</dt></div>
             <div className={reach.exposed ? 'warn' : ''}><dd>{reach.exposed}</dd><dt>exposed downstream</dt></div>
             <div><dd>{reach.halls}<small>/{HALLS.length}</small></dd><dt>halls touched</dt></div>
-            <div className={sek ? 'bad' : ''}><dd>{sek ? fmtSEK(sek) : '0'}</dd><dt>SEK at risk</dt></div>
+            <div className={sek ? 'bad' : ''}><dd>{sek ? fmtSEK(sek) : '0'}</dd><dt>SEK at risk now</dt></div>
           </dl>
         </div>
       </header>
@@ -107,6 +107,7 @@ export function Ripple() {
 // ---------------------------------------------------------------------------
 
 function Seismograph() {
+  const theme = useUI((s) => s.theme);
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const st = useSim((s) => s.st);
@@ -162,8 +163,10 @@ function Seismograph() {
         const def = STATION_BY_ID[id];
         const r = s.st[id];
         // quiet track
-        ctx.fillStyle = 'rgba(21,25,28,0.045)';
+        ctx.fillStyle = ink;
+        ctx.globalAlpha = 0.07;
         ctx.fillRect(0, y, nowX, ROW);
+        ctx.globalAlpha = 1;
         // drift
         const h = r.hist;
         const off = HIST - h.length;
@@ -201,8 +204,10 @@ function Seismograph() {
           ctx.fillRect(fx, y, fw, ROW);
           ctx.globalAlpha = 1;
         } else {
-          ctx.fillStyle = 'rgba(21,25,28,0.02)';
+          ctx.fillStyle = ink;
+          ctx.globalAlpha = 0.03;
           ctx.fillRect(fx, y, fw, ROW);
+          ctx.globalAlpha = 1;
         }
         if (r.forecast != null) {
           const x = Math.min(w - 4, nowX + r.forecast * pxPerMin);
@@ -247,7 +252,7 @@ function Seismograph() {
             ctx.beginPath();
             ctx.arc(x1, y1, 3.6, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = '#fff';
+            ctx.fillStyle = C('--on-ink');
             ctx.beginPath();
             ctx.arc(x1, y1, 1.4, 0, Math.PI * 2);
             ctx.fill();
@@ -291,7 +296,7 @@ function Seismograph() {
       unsub();
       ro.disconnect();
     };
-  }, []);
+  }, [theme]);
 
   return (
     <div className="seis-grid" style={{ height: CHART_H + 26 }}>

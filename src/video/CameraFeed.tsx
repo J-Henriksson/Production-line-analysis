@@ -11,6 +11,7 @@ import { STATION_BY_ID } from '../data/plant';
 import { FEEDS, feedManifest, feedUrl, type FeedMeta } from '../data/feeds';
 import { camId, fmtClock, topDefect, useSim } from '../sim/store';
 import { Icon } from '../components/Icon';
+import { useUI } from '../sim/ui';
 
 const GW = 32;
 const GH = 18;
@@ -34,6 +35,7 @@ export function CameraFeed({ stationId, compact = false }: { stationId: string; 
   const [marks, setMarks] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
   const [meta, setMeta] = useState<FeedMeta | null>(null);
+  const theme = useUI((s) => s.theme);
   const opts = useRef({ marks, source });
   opts.current = { marks, source };
   const flip = source === 'line' && !!feed?.flip;
@@ -99,6 +101,9 @@ export function CameraFeed({ stationId, compact = false }: { stationId: string; 
     const v = videoRef.current!;
     const ctx = overlayRef.current!.getContext('2d')!;
     const tctx = traceRef.current?.getContext('2d') ?? null;
+    const css = getComputedStyle(document.documentElement);
+    const inkC = css.getPropertyValue('--ink').trim();
+    const redC = css.getPropertyValue('--red').trim();
     const small = document.createElement('canvas');
     small.width = GW;
     small.height = GH;
@@ -228,13 +233,13 @@ export function CameraFeed({ stationId, compact = false }: { stationId: string; 
       const bwid = tw / TRACE;
       for (let i = 0; i < trace.length; i++) {
         const hgt = Math.max(1.5, trace[i] * (th - 2));
-        tctx.fillStyle = trace[i] > 0.55 ? '#c8201a' : '#15191c';
+        tctx.fillStyle = trace[i] > 0.55 ? redC : inkC;
         tctx.fillRect((TRACE - trace.length + i) * bwid, th - hgt, Math.max(1, bwid - 1.5), hgt);
       }
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [def, meta, flip]);
+  }, [def, meta, flip, theme]);
 
   if (compact) {
     return (

@@ -14,6 +14,11 @@ import { pageFromHash, useUI } from './sim/ui';
 
 export default function App() {
   const page = useUI((s) => s.page);
+  const theme = useUI((s) => s.theme);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   useEffect(() => {
     const id = setInterval(() => useSim.getState().tick(), TICK * 1000);
@@ -45,6 +50,7 @@ export default function App() {
         else if (ui.level === 'plant') camera.fitChain();
       } else if (k === 'd') ui.setScenarios(!ui.scenariosOpen);
       else if (k === 'r') sim.reset();
+      else if (k === 't') ui.setTheme(ui.theme === 'light' ? 'dark' : 'light');
       else if (k === 'f') {
         ui.select(null);
         camera.setInset(0);

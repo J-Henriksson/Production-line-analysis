@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { CAMS, HALLS, HALL_BY_ID, STATIONS, STATION_BY_ID } from '../data/plant';
 import type { Scenario } from '../data/scenarios';
-import { activeIncidents, fmtClock, plantMin, plantOEE, useSim, type AlertItem, type IncidentRT } from '../sim/store';
-import { STEP_LABEL, ZONES, isHit, plantReach, stepStates } from '../sim/ripple';
+import { SAVED_BEFORE_TODAY, activeIncidents, fmtClock, lostToday, plantMin, plantOEE, savedToday, useSim, type AlertItem, type IncidentRT } from '../sim/store';
+import { fmtSEK } from '../sim/money';
+import { STEP_LABEL, ZONES, atRisk, isHit, plantReach, stepStates } from '../sim/ripple';
 import { useUI } from '../sim/ui';
 import { Sparkline } from '../components/Sparkline';
 import { Icon } from '../components/Icon';
 import { camera } from '../map/camera';
 import { selectStation } from '../map/dynamic';
 
-export const fmtSEK = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)} M` : n >= 1e4 ? `${Math.round(n / 1000)} k` : Math.round(n).toLocaleString('sv-SE'));
+export { fmtSEK } from '../sim/money';
 
 export function Rail() {
   const incidents = useSim((s) => s.incidents);
@@ -18,6 +19,7 @@ export function Rail() {
   return (
     <aside className="rail">
       <Index />
+      <Money />
       <ReachStrip />
       {open.map(({ inc, sc }) => (
         <Incident key={sc.id} sc={sc} inc={inc} />
@@ -27,11 +29,43 @@ export function Rail() {
   );
 }
 
+/** What quality control is worth: the running total it has saved, then what is still in play. */
+function Money() {
+  const st = useSim((s) => s.st);
+  const incidents = useSim((s) => s.incidents);
+  const support = useSim((s) => s.support);
+  const avoided = useSim((s) => s.avoided);
+  const today = savedToday(st, avoided);
+  const lost = lostToday(st);
+  const open = activeIncidents(incidents);
+  const risk = open.reduce((a, { sc, inc }) => a + atRisk(sc, stepStates(sc, inc, st, support)), 0);
+  return (
+    <section className="r-sec money">
+      <header className="r-h">
+        <h2>Saved through quality control</h2>
+        <span>this year</span>
+      </header>
+      <div className="mny-v">{fmtSEK(SAVED_BEFORE_TODAY + today)}<small>SEK</small></div>
+      <p className="mny-cap">
+        <b>+{fmtSEK(today)}</b> today: flaws caught where they started instead of at the end of the line{avoided ? ', and incidents stopped before they spread' : ''}.
+      </p>
+      <dl className="kv">
+        <div className={risk ? 'bad' : ''}>
+          <dt>At risk right now</dt>
+          <dd>{fmtSEK(risk)}<small>SEK</small></dd>
+        </div>
+        <div>
+          <dt>Lost today</dt>
+          <dd>{fmtSEK(lost)}<small>SEK</small></dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
 function Index() {
   const hist = useSim((s) => s.plantHist);
   const units = useSim((s) => s.units);
-  const copq = useSim((s) => s.copq);
-  const avoided = useSim((s) => s.avoided);
   const alerts = useSim((s) => STATIONS.filter((d) => s.st[d.id].status === 'alert').length);
   const st = useSim((s) => s.st);
   const m = plantOEE(st);
@@ -48,7 +82,7 @@ function Index() {
       <div className="idx">
         <div className={`idx-v ${alerts ? 'bad' : ''}`}>{qi.toFixed(1)}</div>
         <div className="idx-side">
-          <Sparkline data={hist} width={128} height={34} state={alerts ? 'alert' : 'ok'} min={0.86} max={0.99} />
+          <Sparkline data={hist} width={128} height={30} state={alerts ? 'alert' : 'ok'} min={0.86} max={0.99} />
           <span className={`idx-d mono ${delta < -0.3 ? 'bad' : ''}`}>{delta >= 0 ? '+' : '−'}{Math.abs(delta).toFixed(1)} in 28 min</span>
         </div>
       </div>
@@ -57,8 +91,6 @@ function Index() {
         <div className={faults ? 'bad' : ''}><dt>OEE · {STATIONS.length} machines</dt><dd>{(m.oee * 100).toFixed(1)}<small>%</small></dd></div>
         <div className={faults ? 'bad' : ''}><dt>Machine health</dt><dd>{(m.health * 100).toFixed(1)}<small>%</small></dd></div>
         <div><dt>Units today</dt><dd>{Math.round(units).toLocaleString('sv-SE')}</dd></div>
-        <div><dt>Cost of poor quality</dt><dd>{fmtSEK(copq)}<small>SEK</small></dd></div>
-        <div className={avoided ? 'good' : ''}><dt>Exposure avoided</dt><dd>{avoided ? fmtSEK(avoided) : '0'}<small>SEK</small></dd></div>
       </dl>
     </section>
   );
@@ -159,7 +191,7 @@ function Incident({ sc, inc }: { sc: Scenario; inc: IncidentRT }) {
         })}
       </ol>
       <div className="inc-sum">
-        <div><b>{fmtSEK(sc.impact.exposure)}</b><span>SEK at risk</span></div>
+        <div><b>{fmtSEK(atRisk(sc, states))}</b><span>at risk now, of {fmtSEK(sc.impact.exposure)}</span></div>
         <div><b>{sc.impact.wip}</b><span>units in plant</span></div>
         <div><b>{sc.impact.field.toLocaleString('sv-SE')}</b><span>shipped</span></div>
       </div>

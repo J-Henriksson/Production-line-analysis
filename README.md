@@ -38,6 +38,7 @@ Because a small flaw at one station never stays at that station.
 - [Mission](#mission)
 - [One map, four altitudes](#one-map-four-altitudes)
 - [Two signals per machine](#two-signals-per-machine)
+- [What quality costs, at every level](#what-quality-costs-at-every-level)
 - [Every node is a camera with a model behind it](#every-node-is-a-camera-with-a-model-behind-it)
 - [When confidence dips, the map reacts](#when-confidence-dips-the-map-reacts)
 - [One flaw, the whole plant](#one-flaw-the-whole-plant)
@@ -90,17 +91,22 @@ The whole interface is one drawing of the factory. Scrolling does not switch scr
 </table>
 
 - **Supply chain.** Five suppliers on the way in, four customer groups on the way out, the plant as eight blocks. A flaw that started at a supplier is marked all the way back to that supplier; one that reached the field is marked out to the customers who have it.
-- **Plant.** Eight halls, 40 machines, every conveyor between them. Each hall carries its quality index and OEE. Dotted lines are utilities: compressed air, coolant, cooling water. Hover a machine and everything it feeds stays inked while the rest steps back.
-- **Line.** Scroll in or click a hall. Equipment footprints, station names and both readings per station appear.
+- **Plant.** Eight halls, 40 machines, every conveyor between them. Each hall carries what it has lost today and its quality index. Line weight is what one part is worth at that point. Dotted lines are utilities: compressed air, coolant, cooling water. Hover a machine and everything it feeds stays inked while the rest steps back.
+- **Line.** Scroll in or click a hall. Equipment footprints, station names, both readings and the value of a part at each station appear. Squares are process steps; diamonds are inspection gates.
 - **Machine.** Keep scrolling. Above the conveyor: the machine's camera, playing live in place on the drawing, and what the model says about the product. Below it: the machine's own health, OEE and component readings.
 
-The ladder at the top left says which altitude you are at and jumps between them. `Esc` steps back up one level.
+A caption along the top of the map says how to read the level you are at, with a live money line under it. The ladder at the bottom right jumps between levels. `Esc` steps back up one level.
 
-A healthy plant is black on grey. Colour is reserved: red is a flaw that has landed, amber is where it will go next, blue is a predicted breach.
+A healthy plant has no colour on it at all. Colour is reserved: red is a flaw that has landed, amber is where it will go next, blue is a predicted breach, green is money kept. The app opens in dark mode; `T` (or the button in the top bar) switches to the light scheme, and the choice is remembered.
+
+<p align="center">
+<img src="docs/shots/light.jpg" width="100%" alt="The same plant view in light mode" />
+<br/><sub>Light mode: the same scheme on machine-enclosure grey.</sub>
+</p>
 
 <p align="center">
 <img src="docs/shots/plant-nominal.jpg" width="100%" alt="Plant view with all eight halls nominal" />
-<br/><sub>The plant on a good day: eight halls, 40 machines, 37 cameras, all nominal.</sub>
+<br/><sub>The plant on a good day: eight halls, 40 machines, 37 cameras, nothing in colour.</sub>
 </p>
 
 ### The plant is laid out the way real ones are
@@ -130,6 +136,21 @@ Every station mark on the map is a square with a dot in it. The **square is the 
 <img src="docs/shots/air.jpg" width="100%" alt="Plant view: a compressor fault in Utilities reaching five machines in Assembly along the air line" />
 <br/><sub>Scenario 4: a clogging intake filter on the compressor. No machine in Assembly is faulty; they share a supply.</sub>
 </p>
+
+## What quality costs, at every level
+
+Quality control is not one station; it is a chain of chances to catch something, and each chance is more expensive than the last. The map shows that in money at every altitude.
+
+<p align="center">
+<img src="docs/shots/plant-propagated.jpg" width="100%" alt="Plant view during the seal incident: quality index and money saved in the rail, SEK 1.92M at risk, thick lines downstream, losses per hall" />
+</p>
+
+- **Two headline figures lead the rail:** the **plant quality index**, and **SEK saved through quality control**. Saved is a running total: every flaw a station catches is credited with the work that would otherwise have been built on top of it, and an incident stopped by an approved fix adds its full exposure. Under them: SEK **at risk right now** (climbing as a flaw reaches each stop) and **lost today** (scrap, rework and machines running below par, counted where each defect is found).
+- **Line weight is value.** A housing casting arrives worth SEK 310; machined and coated it is worth SEK 1,000; a finished, tested, packed pump is worth SEK 3,840. Conveyors are drawn thicker as the part on them gains value, so you can see why the same flaw costs more the further it rides.
+- **Gates are diamonds.** Incoming QC, the CMM, coating inspection, motor test and the end-of-line tests exist to stop flaws rather than add value. In the seal incident the first gate passes the lot because nothing is out of spec. That one miss is what the rest of the map then shows.
+- **Each altitude has its own money reading.** Supply chain: what an open flaw has put at risk, on the supplier it came from. Plant: SEK lost per hall today. Line: what a part is worth at each station. Machine: what catching a flaw there costs against what it becomes.
+
+Defects are priced at half the value of the part where they are found (the rest is recovered by rework). A catch is credited with half the value the part would still have gained by the end of the line. At-risk money is each stop's suspect units at their value there, scaled to the incident's full exposure. The year-to-date saved figure starts from a seeded SEK 14.18 M. All of it is simulated, like everything else here.
 
 ## Every node is a camera with a model behind it
 
@@ -185,7 +206,7 @@ Each station runs a video classifier over short clips from its camera. The proto
 </table>
 
 1. **Predicted (blue).** Confidence on Seal Press S3 is still above the threshold but trending toward it. Inspektor says so ahead of time; in this run, several minutes ahead.
-2. **Below threshold (red).** S3 crosses 0.80. The station turns red and its hall is outlined in red. An event is logged, and the incident in the left rail sums up the exposure in units and money.
+2. **Below threshold (red).** S3 crosses 0.80. The station turns red and its hall is outlined in red. An event is logged, the incident opens in the left rail, and the at-risk figure in the ledger starts to climb.
 3. **Exposed downstream (amber).** Every station fed by S3 is flagged before it shows a problem of its own. Shortly after, the leak test in the next hall confirms it and turns red too.
 
 <p align="center">
@@ -255,7 +276,7 @@ An alert says something is wrong. The detective says why, using data the plant a
 <img src="docs/shots/customer-signals.jpg" width="100%" alt="Customer and field signals panel with translated support cases linked to the incident" />
 </p>
 
-**Approve** closes the loop. The actions go out with an audit-trail entry, S3 recovers, the plant goes back to black on grey, and the avoided exposure shows up in the rail.
+**Approve** closes the loop. The actions go out with an audit-trail entry, S3 recovers, the plant goes back to calm, and the at-risk money is added to *saved through quality control*.
 
 <p align="center">
 <img src="docs/shots/recovered.jpg" width="100%" alt="Plant view back to nominal after approval, with SEK 2.38M exposure avoided" />
@@ -359,7 +380,7 @@ npm run build      # static bundle in dist/
 
 ### Three-minute demo
 
-1. **Load the page.** The plant comes up calm: black on grey. Scroll out to the supply chain and back. Hover a station in Hall A to show how much of the plant it feeds.
+1. **Load the page.** The plant comes up calm, nothing at risk. Scroll out to the supply chain and back. Hover a station in Hall A to show how much of the plant it feeds.
 2. **Wait about 18 seconds.** Seal Press S3 gets a blue *breach predicted* chip, then turns red. Amber spreads downstream, and the route of the flaw is marked back to the supplier lot.
 3. **Read the rail.** The cause is a seal lot that passed incoming QC. Nothing was out of spec.
 4. **Scroll into Seal Press S3.** The camera plays on the machine: product in red, machine health normal, so the cause is the material. Click it for the full sheet and the **3D model**.
@@ -374,6 +395,7 @@ npm run build      # static bundle in dist/
 | `R` | Reset |
 | `F` | Fit the whole plant |
 | `Esc` | Close the sheet, then step up one altitude |
+| `T` | Switch between light and dark mode |
 
 URL flag: `?auto=0` stops the seal incident from starting by itself.
 
@@ -392,7 +414,7 @@ URL flag: `?auto=0` stops the seal incident from starting by itself.
 | [`src/video/StationTwin.tsx`](src/video/StationTwin.tsx), [`scenes.ts`](src/video/scenes.ts) | 3D station model and its procedural work surface |
 | [`src/pages/`](src/pages) | Ripple and Architecture |
 | [`src/panels/`](src/panels) | Rail, station panel, case file, customer signals |
-| [`src/styles.css`](src/styles.css) | The whole visual language; the colours are at the top |
+| [`src/styles.css`](src/styles.css) | The whole visual language; dark (default) and light are two token blocks at the top |
 
 ## What's real and what's simulated
 

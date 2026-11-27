@@ -10,6 +10,8 @@ import { camera } from './map/camera';
 import { useSim } from './sim/store';
 import { useUI } from './sim/ui';
 
+document.documentElement.dataset.theme = useUI.getState().theme;
+
 if (import.meta.env.DEV) Object.assign(window, { __camera: camera, __sim: useSim, __ui: useUI });
 
 createRoot(document.getElementById('root')!).render(
