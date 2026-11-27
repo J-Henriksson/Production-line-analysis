@@ -1,0 +1,246 @@
+// Scripted incidents for the demo. Each one degrades a set of stations over time
+// and carries the "detective" narrative: suspects, evidence, impact, actions.
+
+import type { HallId } from './plant';
+
+export interface Effect {
+  station: string;
+  delay: number; // s after incident start
+  ramp: number; // s to reach full magnitude
+  mag: number; // confidence drop at full effect
+}
+
+export type SourceKind = 'vision' | 'mes' | 'erp' | 'crm' | 'iot';
+
+export type StepKind = SourceKind | 'supplier' | 'field';
+
+export interface RippleStep {
+  node: string; // station id, 'SUP' or 'CUST'
+  via?: string; // node this step is reached from (defaults to the previous step)
+  title: string;
+  what: string; // what the flaw does here
+  pin: string; // short note for the map pin
+  lag: string; // time since the flaw entered the plant
+  kind: StepKind; // which data source shows it
+  units?: number; // suspect units sitting at this stage
+  cause?: boolean;
+}
+
+export interface LadderRung {
+  stage: string;
+  action: string;
+  per: number; // SEK per unit to contain it here
+  units: number;
+}
+
+export interface Scenario {
+  id: string;
+  code: string;
+  title: string;
+  short: string;
+  origin: string;
+  hall: HallId;
+  defect: string;
+  effects: Effect[];
+  supportCases: number;
+  rootCause: { title: string; confidence: number; summary: string };
+  suspects: { label: string; p: number; detail: string }[];
+  evidence: { text: string; source: string; kind: SourceKind; stat?: string }[];
+  /** The ripple: every place this one flaw lands, in causal order. */
+  steps: RippleStep[];
+  /** What the same flaw costs depending on where it is stopped. */
+  ladder: LadderRung[];
+  impact: { wip: number; field: number; exposure: number; window: string };
+  actions: { label: string; detail: string; owner: string }[];
+  chat: { q: string; a: string; cites: string[] };
+}
+
+export const SCENARIOS: Scenario[] = [
+  {
+    id: 'seal',
+    code: 'INC-2291',
+    title: 'Shaft-seal seating anomaly → field leakage risk',
+    short: 'Seal seating anomaly',
+    origin: 'D2',
+    hall: 'D',
+    defect: 'seal_misaligned',
+    effects: [
+      // onsets follow the causal order, so the ripple reads correctly over time
+      { station: 'A3', delay: 0, ramp: 10, mag: 0.07 },
+      { station: 'D2', delay: 3, ramp: 30, mag: 0.27 },
+      { station: 'E1', delay: 13, ramp: 26, mag: 0.22 },
+      { station: 'E5', delay: 20, ramp: 18, mag: 0.085 },
+      { station: 'D3', delay: 26, ramp: 18, mag: 0.065 },
+    ],
+    supportCases: 17,
+    rootCause: {
+      title: 'Supplier lot SL-2291 · EPDM shaft seals (SUP-114)',
+      confidence: 0.87,
+      summary:
+        'Seals from lot SL-2291 are 2 Shore A softer than spec midpoint. On Seal Press S3 they seat 0.3–0.5 mm off-axis, which the vision model flags as seal_misaligned. The same lot is in 1,180 shipped pumps — and matches 15 of 17 recent leakage complaints.',
+    },
+    suspects: [
+      { label: 'Supplier lot SL-2291 (SUP-114)', p: 0.87, detail: 'Onset within 9 min of lot change on S3' },
+      { label: 'S3 press-force calibration', p: 0.07, detail: 'Force curve nominal, last cal. 6 days ago' },
+      { label: 'Shift B changeover', p: 0.04, detail: 'Drift persists across shift boundary' },
+      { label: 'Ambient humidity, Hall D', p: 0.02, detail: '41% RH · within normal band' },
+    ],
+    evidence: [
+      { kind: 'vision', source: 'quality.vision.inference_events', text: 'S3 confidence fell 0.97 → 0.71 within 9 min of lot SL-2291 being loaded. V-JEPA surprise concentrated on the seal lip region.', stat: '−0.26' },
+      { kind: 'mes', source: 'mes.test_results', text: 'Leak-test failures on units carrying SL-2291 seals: 11.8 % vs 2.6 % baseline (χ², p < 0.001).', stat: '4.5×' },
+      { kind: 'crm', source: 'crm.support_cases', text: '17 support cases in 21 days mention shaft-seal leakage (“läcker vid axeltätningen”). 15 map via serial → batch to SUP-114 seals.', stat: '15/17' },
+      { kind: 'erp', source: 'erp.supplier_lots', text: 'Incoming QC measured 68 Shore A on SL-2291 — inside tolerance (70 ± 3) but at the lower edge. Previous 12 lots averaged 70.4.', stat: '68 ShA' },
+    ],
+    steps: [
+      { node: 'SUP', cause: true, kind: 'supplier', title: 'Seal lot SL-2291', lag: 'day 0', pin: 'Lot SL-2291 · 68 Shore A', what: 'EPDM seals 2 Shore A softer than nominal. Still inside the 70 ± 3 tolerance.' },
+      { node: 'A3', kind: 'erp', title: 'Seal & O-ring QC', lag: '+0 min', pin: 'Passed at tolerance edge', what: 'Measured 68 Shore A and passed. Nothing was out of spec, so nothing was flagged.' },
+      { node: 'D2', kind: 'vision', title: 'Seal Press S3', lag: '+9 min', pin: 'Seats 0.4 mm off-axis', units: 96, what: 'The softer seals seat 0.3–0.5 mm off-axis in 23 % of press cycles.' },
+      { node: 'E1', kind: 'mes', title: 'Hydrostatic Leak Test', lag: '+38 min', pin: 'Leak fails 4.5×', units: 64, what: 'Leak-test failures climb from 2.6 % to 11.8 % on pumps carrying this lot.' },
+      { node: 'E5', kind: 'mes', title: 'Rework Cell', lag: '+52 min', pin: 'Rework at 180 % load', units: 23, what: 'Failed pumps queue for re-sealing. The cell runs at 180 % of its capacity.' },
+      { node: 'D3', via: 'E5', kind: 'mes', title: 'Impeller Mount Robot', lag: '+1 h 10', pin: 'Takt −14 %', what: 'Reworked pumps re-enter assembly here and take 14 % of the line takt.' },
+      { node: 'F4', via: 'E1', kind: 'erp', title: 'Outbound Dock', lag: '+3 h', pin: '2 orders slip', units: 229, what: 'Release rate drops 9 %. Two customer orders slip by a day.' },
+      { node: 'CUST', kind: 'field', title: 'Customers & field', lag: 'weeks', pin: '17 leakage cases', what: '1,180 pumps already shipped with seals from the same supplier. 17 leakage cases in 21 days.' },
+    ],
+    ladder: [
+      { stage: 'Incoming QC', action: 'Reject the lot at the dock', per: 9, units: 2400 },
+      { stage: 'Seal press', action: 'Re-press before the housing is closed', per: 140, units: 96 },
+      { stage: 'Leak test & rework', action: 'Strip, re-seal and re-test finished pumps', per: 620, units: 412 },
+      { stage: 'Field', action: 'Service visit and seal kit per pump', per: 1800, units: 1180 },
+    ],
+    impact: { wip: 412, field: 1180, exposure: 2_380_000, window: '90 days' },
+    actions: [
+      { label: 'Quarantine remaining stock of lot SL-2291', detail: '38 cartons · Hall A rack 4', owner: 'Inbound QC' },
+      { label: 'Switch Seal Press S3 to lot SL-2304', detail: 'Verified 70.6 Shore A', owner: 'Assembly lead' },
+      { label: 'Re-test 412 WIP units on LT-1', detail: 'Est. 5.2 h of test capacity', owner: 'Test & Validation' },
+      { label: 'Proactive service notice to 6 customers', detail: '1,180 units in field · seal kit swap', owner: 'Customer service' },
+      { label: 'Draft 8D report + open SCAR with SUP-114', detail: 'D1–D4 pre-filled from evidence', owner: 'Quality engineering' },
+    ],
+    chat: {
+      q: 'Why is Seal Press S3 flagged, and is it related to the leakage complaints?',
+      a: 'Yes — with high confidence. Since 13:52 the S3 video model sees the shaft seal seated off-axis in about 23 % of cycles; normal is under 1 %. The onset lines up with the switch to seal lot SL-2291 from supplier SUP-114. Downstream, leak-test failures on units with that lot are 4.5× baseline. I traced the 17 leakage complaints from the last three weeks back through serial → batch → seal lot: 15 of them carry SUP-114 seals from the two previous deliveries, which were also at the soft end of the hardness spec. Recommended: quarantine SL-2291, switch S3 to lot SL-2304, and re-test the 412 units in WIP.',
+      cites: ['quality.vision.inference_events', 'mes.test_results', 'crm.support_cases', 'erp.supplier_lots'],
+    },
+  },
+  {
+    id: 'spindle',
+    code: 'INC-2294',
+    title: 'Spindle bearing wear on CNC Lathe M7 → bore tolerance drift',
+    short: 'Spindle vibration drift',
+    origin: 'B2',
+    hall: 'B',
+    defect: 'chatter_marks',
+    effects: [
+      { station: 'B2', delay: 0, ramp: 55, mag: 0.24 },
+      { station: 'B5', delay: 14, ramp: 40, mag: 0.13 },
+      { station: 'D1', delay: 22, ramp: 30, mag: 0.065 },
+      { station: 'E3', delay: 28, ramp: 30, mag: 0.1 },
+    ],
+    supportCases: 0,
+    rootCause: {
+      title: 'Spindle bearing wear · CNC Lathe M7',
+      confidence: 0.91,
+      summary:
+        'Spindle vibration on M7 has risen 38 % over six hours. The vision model sees chatter marks forming on the bore, and the CMM confirms the bore diameter is drifting toward the upper tolerance. Projected breach in ~45 min at the current rate.',
+    },
+    suspects: [
+      { label: 'M7 spindle bearing wear', p: 0.91, detail: 'Vibration RMS +38 % · 6 h trend' },
+      { label: 'Insert wear (tool T04)', p: 0.06, detail: 'Tool life 71 % used' },
+      { label: 'Casting hardness variation', p: 0.03, detail: 'Lot spread normal' },
+    ],
+    evidence: [
+      { kind: 'iot', source: 'iot.machine_telemetry', text: 'Spindle vibration RMS on M7 up 38 % in 6 h; dominant peak at 1× BPFO bearing frequency.', stat: '+38 %' },
+      { kind: 'vision', source: 'quality.vision.inference_events', text: 'Chatter-mark pattern on bore surface in 19 % of clips, concentrated after 40 min of continuous run.', stat: '19 %' },
+      { kind: 'mes', source: 'mes.cmm_measurements', text: 'Bore Ø drifting +0.018 mm toward the +0.025 mm limit (CMM-1, last 40 parts).', stat: '+0.018' },
+    ],
+    steps: [
+      { node: 'B2', cause: true, kind: 'iot', title: 'CNC Lathe M7 spindle', lag: '−6 h', pin: 'Vibration +38 %', what: 'Spindle bearing wear. Vibration RMS up 38 % over six hours, chatter marks on 19 % of bores.' },
+      { node: 'B5', kind: 'mes', title: 'CMM Measurement', lag: '+40 min', pin: 'Bore Ø +0.018 mm', units: 40, what: 'Bore diameter drifts +0.018 mm toward the +0.025 mm limit.' },
+      { node: 'D1', kind: 'mes', title: 'Bearing Press', lag: '+1 day', pin: 'Loose bearing fit', units: 18, what: 'Oversize bores give a loose bearing fit. Press force falls outside its window.' },
+      { node: 'E3', kind: 'mes', title: 'Vibration & Noise Test', lag: '+1 day', pin: 'Imbalance flags ↑', units: 28, what: 'Imbalance flags rise on pumps built from M7 housings.' },
+      { node: 'CUST', kind: 'field', title: 'Customers & field', lag: 'not yet', pin: 'Nothing shipped yet', what: 'Nothing has shipped yet. 86 housings are still inside the plant.' },
+    ],
+    ladder: [
+      { stage: 'At the lathe', action: 'Cut the feed rate, swap the bearing at shift change', per: 60, units: 86 },
+      { stage: 'After machining', action: 'Scrap housings that leave tolerance', per: 2400, units: 86 },
+      { stage: 'Final test', action: 'Tear down pumps that fail the vibration test', per: 5050, units: 86 },
+    ],
+    impact: { wip: 86, field: 0, exposure: 640_000, window: 'this week' },
+    actions: [
+      { label: 'Reduce M7 feed rate by 8 % until shift change', detail: 'Keeps Ø inside tolerance', owner: 'Machining lead' },
+      { label: 'Schedule spindle bearing swap at 14:00', detail: 'Spare in stock · 2.5 h job', owner: 'Maintenance' },
+      { label: 'Route Ø-critical variants to Lathe L1', detail: 'L1 at 74 % utilisation', owner: 'Production planning' },
+    ],
+    chat: {
+      q: 'Will M7 produce scrap before the planned maintenance window?',
+      a: 'At the current rate, yes. The bore diameter is trending +0.0004 mm per part and will cross the +0.025 mm limit in roughly 45 minutes, about 2 hours before the next planned stop. Dropping the feed rate 8 % flattens the trend enough to reach the 14:00 shift change, when the spindle bearing can be swapped (spare in stock).',
+      cites: ['iot.machine_telemetry', 'mes.cmm_measurements', 'quality.vision.inference_events'],
+    },
+  },
+  {
+    id: 'oven',
+    code: 'INC-2297',
+    title: 'Curing oven zone 3 temperature drift → under-cured coating',
+    short: 'Oven Z3 temperature drift',
+    origin: 'C3',
+    hall: 'C',
+    defect: 'under_cure',
+    effects: [
+      { station: 'C3', delay: 0, ramp: 28, mag: 0.25 },
+      { station: 'C4', delay: 9, ramp: 26, mag: 0.14 },
+      { station: 'D1', delay: 18, ramp: 26, mag: 0.065 },
+    ],
+    supportCases: 0,
+    rootCause: {
+      title: 'Zone 3 thermocouple drift · Curing Oven OVN-3',
+      confidence: 0.83,
+      summary:
+        'The thermal camera shows parts leaving zone 3 about 14 °C cooler than the recipe. The zone controller still reports setpoint, which points to a drifting thermocouple rather than a heater fault.',
+    },
+    suspects: [
+      { label: 'Zone 3 thermocouple drift', p: 0.83, detail: 'Controller reads 200 °C · camera 186 °C' },
+      { label: 'Heater element degradation', p: 0.12, detail: 'Current draw nominal' },
+      { label: 'Line speed change', p: 0.05, detail: 'Speed unchanged 72 h' },
+    ],
+    evidence: [
+      { kind: 'vision', source: 'quality.vision.thermal_frames', text: 'Part surface temperature at zone-3 exit 186 °C vs 200 °C recipe across the last 22 racks.', stat: '−14 °C' },
+      { kind: 'iot', source: 'iot.oven_controller', text: 'Zone-3 controller reports setpoint reached; heater duty cycle 6 % lower than zones 2 and 4.', stat: '−6 %' },
+      { kind: 'mes', source: 'mes.coating_tests', text: 'Cross-hatch adhesion failures on CI-1 up from 0.4 % to 3.1 %.', stat: '7.8×' },
+    ],
+    steps: [
+      { node: 'C3', cause: true, kind: 'vision', title: 'Curing Oven zone 3', lag: '0 min', pin: 'Parts −14 °C', what: 'A drifting thermocouple reads 14 °C high. Parts leave zone 3 under-cured.' },
+      { node: 'C4', kind: 'mes', title: 'Coating Inspection', lag: '+18 min', pin: 'Adhesion fails 7.8×', units: 64, what: 'Cross-hatch adhesion failures go from 0.4 % to 3.1 %.' },
+      { node: 'D1', kind: 'mes', title: 'Bearing Press', lag: '+2 h', pin: 'Coating chips', units: 40, what: 'Under-cured coating chips around the bore when the bearing is pressed.' },
+      { node: 'E4', kind: 'vision', title: 'Final Visual Inspection', lag: '+5 h', pin: 'Cosmetic rejects', units: 28, what: 'Cosmetic rejects expected on every housing from the affected racks.' },
+      { node: 'CUST', kind: 'field', title: 'Customers & field', lag: 'months', pin: 'Corrosion claims', what: 'If shipped, corrosion claims follow in 6–12 months.' },
+    ],
+    ladder: [
+      { stage: 'At the oven', action: 'Offset zone 3 and re-cure two racks', per: 35, units: 132 },
+      { stage: 'Coating inspection', action: 'Strip and recoat', per: 480, units: 132 },
+      { stage: 'After assembly', action: 'Tear down, recoat, rebuild', per: 2590, units: 132 },
+    ],
+    impact: { wip: 132, field: 0, exposure: 410_000, window: 'this week' },
+    actions: [
+      { label: 'Raise zone-3 offset +14 °C (temporary)', detail: 'Validated against thermal model', owner: 'Surface lead' },
+      { label: 'Replace zone-3 thermocouple', detail: '30 min · next rack gap', owner: 'Maintenance' },
+      { label: 'Hold 2 racks for adhesion re-test', detail: '64 housings', owner: 'Quality engineering' },
+    ],
+    chat: {
+      q: 'Is the oven actually too cold, or is the camera wrong?',
+      a: 'The oven is too cold. The thermal camera is cross-checked against two reference emitters in frame and agrees with them within 1.5 °C. Zone 3 is the only zone where the controller reports setpoint while heater duty drops, which is the signature of a thermocouple reading high. Adhesion failures at CI-1 started 18 minutes after the drift began, matching oven dwell time.',
+      cites: ['quality.vision.thermal_frames', 'iot.oven_controller', 'mes.coating_tests'],
+    },
+  },
+];
+
+export const SCENARIO_BY_ID = Object.fromEntries(SCENARIOS.map((s) => [s.id, s])) as Record<string, Scenario>;
+
+export const SUPPORT_CASES = [
+  { id: 'CS-48211', days: 1, channel: 'email', lang: 'SV', customer: 'Utility · Mälardalen', text: 'Pumpen läcker vid axeltätningen efter ca 3 veckors drift. Vatten under motorn varje morgon.', en: 'Pump leaks at the shaft seal after ~3 weeks of operation. Water under the motor every morning.', symptom: 'shaft_seal_leak', serial: 'FP-80-224981', lot: 'SL-2278', linked: true },
+  { id: 'CS-48207', days: 2, channel: 'portal', lang: 'EN', customer: 'Aquaculture · Jutland', text: 'Visible drip from seal housing on two units, installed 18 days ago.', en: 'Visible drip from seal housing on two units, installed 18 days ago.', symptom: 'shaft_seal_leak', serial: 'FP-80-224310', lot: 'SL-2278', linked: true },
+  { id: 'CS-48195', days: 3, channel: 'phone', lang: 'SV', customer: 'Property mgmt · Uppsala', text: 'Kund rapporterar fukt kring pumphuset, misstänker tätning.', en: 'Customer reports moisture around the pump housing, suspects the seal.', symptom: 'shaft_seal_leak', serial: 'FP-65-223877', lot: 'SL-2265', linked: true },
+  { id: 'CS-48190', days: 3, channel: 'email', lang: 'NO', customer: 'District heating · Bergen', text: 'Lekkasje ved akseltetning, pumpe nr 2 av 4.', en: 'Leak at the shaft seal, pump no. 2 of 4.', symptom: 'shaft_seal_leak', serial: 'FP-80-224118', lot: 'SL-2278', linked: true },
+  { id: 'CS-48172', days: 5, channel: 'portal', lang: 'EN', customer: 'Process industry · Turku', text: 'Noise at start-up, settles after 10 seconds.', en: 'Noise at start-up, settles after 10 seconds.', symptom: 'startup_noise', serial: 'FP-50-221034', lot: '—', linked: false },
+  { id: 'CS-48166', days: 6, channel: 'phone', lang: 'SV', customer: 'Water utility · Gävleborg', text: 'Droppar från pumpen, tätningen verkar inte sitta rätt.', en: 'Dripping from the pump, the seal does not seem seated correctly.', symptom: 'shaft_seal_leak', serial: 'FP-80-223560', lot: 'SL-2265', linked: true },
+  { id: 'CS-48151', days: 8, channel: 'email', lang: 'EN', customer: 'Building services · Hamburg', text: 'Display shows E-14 after power cut.', en: 'Display shows E-14 after power cut.', symptom: 'controller_fault', serial: 'FP-50-219877', lot: '—', linked: false },
+  { id: 'CS-48139', days: 9, channel: 'portal', lang: 'SV', customer: 'Municipality · Närke', text: 'Läckage efter 2 veckor, tredje gången i år på samma modell.', en: 'Leakage after 2 weeks, third time this year on the same model.', symptom: 'shaft_seal_leak', serial: 'FP-80-223201', lot: 'SL-2265', linked: true },
+];

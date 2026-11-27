@@ -1,0 +1,76 @@
+import { useEffect } from 'react';
+import { SCENARIOS } from './data/scenarios';
+import { PlantMap } from './map/PlantMap';
+import { camera } from './map/camera';
+import { Architecture } from './pages/Architecture';
+import { Ripple } from './pages/Ripple';
+import { CaseFile } from './panels/CaseFile';
+import { Rail } from './panels/Rail';
+import { StationDrawer } from './panels/StationDrawer';
+import { SupportDrawer } from './panels/SupportDrawer';
+import { TopBar } from './panels/TopBar';
+import { TICK, useSim } from './sim/store';
+import { pageFromHash, useUI } from './sim/ui';
+
+export default function App() {
+  const page = useUI((s) => s.page);
+
+  useEffect(() => {
+    const id = setInterval(() => useSim.getState().tick(), TICK * 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onHash = () => useUI.setState({ page: pageFromHash() });
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest('input, textarea')) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const ui = useUI.getState();
+      const sim = useSim.getState();
+      const k = e.key.toLowerCase();
+      if (e.key === 'Escape') {
+        if (ui.investigating) return;
+        if (ui.scenariosOpen) ui.setScenarios(false);
+        else if (ui.selected || ui.supportOpen) {
+          ui.select(null);
+          ui.setSupport(false);
+          camera.setInset(0);
+        } else if (ui.level === 'floor') camera.fitPlant();
+      } else if (k === 'd') ui.setScenarios(!ui.scenariosOpen);
+      else if (k === 'r') sim.reset();
+      else if (k === 'f') {
+        ui.select(null);
+        camera.setInset(0);
+        camera.fitPlant();
+      } else if (/^[1-9]$/.test(e.key)) {
+        const sc = SCENARIOS[Number(e.key) - 1];
+        if (sc) sim.trigger(sc.id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  return (
+    <div className="app">
+      <TopBar />
+      {/* the plant stays mounted so the camera and any open station survive a page change */}
+      <div className={`plant-view ${page === 'plant' ? '' : 'hidden'}`}>
+        <Rail />
+        <main className="stage">
+          <PlantMap />
+          <StationDrawer />
+          <SupportDrawer />
+        </main>
+      </div>
+      {page === 'ripple' && <Ripple />}
+      {page === 'architecture' && <Architecture />}
+      <CaseFile />
+    </div>
+  );
+}

@@ -1,0 +1,69 @@
+import { ORG } from '../data/plant';
+import { fmtClock, useSim } from '../sim/store';
+import { useUI, type Page } from '../sim/ui';
+import { Mark } from '../components/Icon';
+import { Scenarios } from './Scenarios';
+
+const NAV: { id: Page; label: string }[] = [
+  { id: 'plant', label: 'Plant' },
+  { id: 'ripple', label: 'Ripple' },
+  { id: 'architecture', label: 'Architecture' },
+];
+
+export function TopBar() {
+  const page = useUI((s) => s.page);
+  const setPage = useUI((s) => s.setPage);
+  const scenariosOpen = useUI((s) => s.scenariosOpen);
+  const open = useSim((s) => Object.values(s.incidents).filter((i) => i.resolvedAt == null).length);
+  return (
+    <header className="top">
+      <button className="brand" onClick={() => setPage('plant')}>
+        <Mark />
+        <span>{ORG.product}</span>
+      </button>
+      <nav className="nav">
+        {NAV.map((n) => (
+          <button key={n.id} className={page === n.id ? 'on' : ''} onClick={() => setPage(n.id)}>
+            {n.label}
+            {n.id === 'ripple' && open > 0 && <i className="nav-n">{open}</i>}
+          </button>
+        ))}
+      </nav>
+      <div className="top-fill" />
+      <div className="top-site">
+        <span>{ORG.company}</span>
+        <b>{ORG.site}</b>
+      </div>
+      <Clock />
+      <Threshold />
+      <div className="top-pop">
+        <button className={`btn line ${scenariosOpen ? 'on' : ''}`} onClick={() => useUI.getState().setScenarios(!scenariosOpen)} title="Demo scenarios (D)">
+          Scenarios
+        </button>
+        <Scenarios />
+      </div>
+    </header>
+  );
+}
+
+function Clock() {
+  const now = useSim((s) => s.clock0 + s.t * 1000);
+  return (
+    <div className="top-clock">
+      <span>Shift B</span>
+      <b className="mono">{fmtClock(now)}</b>
+    </div>
+  );
+}
+
+function Threshold() {
+  const thr = useSim((s) => s.threshold);
+  const setThr = useSim((s) => s.setThreshold);
+  return (
+    <label className="top-thr" title="A station raises an alert when its quality confidence falls below this value">
+      <span>Alert below</span>
+      <input type="range" min={0.6} max={0.95} step={0.01} value={thr} onChange={(e) => setThr(Number(e.target.value))} />
+      <b className="mono">{thr.toFixed(2)}</b>
+    </label>
+  );
+}

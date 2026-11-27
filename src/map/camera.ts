@@ -1,0 +1,242 @@
+import { HALLS, PLANT_RECT, type HallId } from '../data/plant';
+import { useUI } from '../sim/ui';
+
+export interface Cam {
+  cx: number;
+  cy: number;
+  k: number; // screen px per world unit
+}
+
+type Rect = { x: number; y: number; w: number; h: number };
+
+const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const sstep = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+class CameraController {
+  cam: Cam = { cx: PLANT_RECT.x + PLANT_RECT.w / 2, cy: PLANT_RECT.y + PLANT_RECT.h / 2, k: 0.5 };
+  W = 1200;
+  H = 800;
+  host: HTMLElement | null = null;
+  svg: SVGSVGElement | null = null;
+  inset = 0; // px on the right covered by a drawer
+  private raf = 0;
+  private listeners = new Set<(c: Cam) => void>();
+  private drag: { x: number; y: number; cx: number; cy: number; moved: boolean; id: number } | null = null;
+  private lastDragAt = 0;
+  private ro: ResizeObserver | null = null;
+  private fitted = false;
+
+  attach(host: HTMLElement, svg: SVGSVGElement) {
+    this.host = host;
+    this.svg = svg;
+    this.ro = new ResizeObserver(() => {
+      const r = host.getBoundingClientRect();
+      const first = !this.fitted;
+      this.W = Math.max(200, r.width);
+      this.H = Math.max(200, r.height);
+      if (first) {
+        this.fitted = true;
+        this.cam = this.fitRectCam(PLANT_RECT, 36, 0);
+      }
+      this.apply();
+    });
+    this.ro.observe(host);
+    host.addEventListener('wheel', this.onWheel, { passive: false });
+    host.addEventListener('pointerdown', this.onDown);
+    window.addEventListener('pointermove', this.onMove);
+    window.addEventListener('pointerup', this.onUp);
+    return () => {
+      this.ro?.disconnect();
+      host.removeEventListener('wheel', this.onWheel);
+      host.removeEventListener('pointerdown', this.onDown);
+      window.removeEventListener('pointermove', this.onMove);
+      window.removeEventListener('pointerup', this.onUp);
+    };
+  }
+
+  subscribe(fn: (c: Cam) => void) {
+    this.listeners.add(fn);
+    fn(this.cam);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  get plantK() {
+    return this.fitRectCam(PLANT_RECT, 36, 0).k;
+  }
+
+  /** 0 = plant abstraction, 1 = floor detail */
+  get lod() {
+    const ratio = this.cam.k / this.plantK;
+    return sstep(1.5, 2.1, ratio);
+  }
+
+  viewBox() {
+    const { cx, cy, k } = this.cam;
+    const w = this.W / k;
+    const h = this.H / k;
+    return { x: cx - w / 2, y: cy - h / 2, w, h };
+  }
+
+  apply() {
+    if (!this.svg || !this.host) return;
+    const vb = this.viewBox();
+    this.svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+    const lod = this.lod;
+    this.host.style.setProperty('--lod', lod.toFixed(3));
+    this.host.style.setProperty('--ilod', (1 - lod).toFixed(3));
+    const k = this.cam.k;
+    this.host.style.setProperty('--k', k.toFixed(3));
+    // --ik turns a group into screen pixels; --ms keeps station markers between 6.5 and 13 px
+    this.host.style.setProperty('--ik', (1 / k).toFixed(4));
+    this.host.style.setProperty('--ms', (Math.max(6.5, Math.min(13, 13 * k * 0.5)) / (13 * k)).toFixed(3));
+    this.svg.classList.toggle('tight', k < 0.52); // halls too narrow for their full names
+    this.svg.classList.toggle('is-floor', lod > 0.5);
+    this.svg.classList.toggle('is-plant', lod <= 0.5);
+    for (const fn of this.listeners) fn(this.cam);
+
+    // focus hall = hall under the visible centre
+    const level = lod > 0.5 ? 'floor' : 'plant';
+    let focus: HallId | null = null;
+    if (level === 'floor') {
+      const c = this.visibleCenter();
+      let best = Infinity;
+      for (const h of HALLS) {
+        const dx = Math.max(h.x - c.x, 0, c.x - (h.x + h.w));
+        const dy = Math.max(h.y - c.y, 0, c.y - (h.y + h.h));
+        const d = Math.hypot(dx, dy);
+        if (d < best) {
+          best = d;
+          focus = h.id;
+        }
+      }
+      if (best > 220) focus = null;
+    }
+    useUI.getState().setLevel(level, focus);
+  }
+
+  visibleCenter() {
+    const { cx, cy, k } = this.cam;
+    return { x: cx - this.inset / (2 * k), y: cy };
+  }
+
+  fitRectCam(r: Rect, pad = 40, inset = this.inset): Cam {
+    const availW = Math.max(100, this.W - inset - pad * 2);
+    const availH = Math.max(100, this.H - pad * 2);
+    const k = Math.min(availW / r.w, availH / r.h);
+    return { cx: r.x + r.w / 2 + inset / (2 * k), cy: r.y + r.h / 2, k };
+  }
+
+  flyTo(target: Cam, dur = 950) {
+    cancelAnimationFrame(this.raf);
+    const from = { ...this.cam };
+    const t0 = performance.now();
+    const lk0 = Math.log(from.k);
+    const lk1 = Math.log(target.k);
+    // gentle zoom-out mid-flight when travelling far (van Wijk-lite)
+    const dist = Math.hypot(target.cx - from.cx, target.cy - from.cy) * Math.min(from.k, target.k);
+    const bump = Math.min(0.55, dist / Math.max(this.W, this.H) * 0.5);
+    const step = (now: number) => {
+      const p = Math.min(1, (now - t0) / dur);
+      const e = ease(p);
+      const lk = lk0 + (lk1 - lk0) * e - bump * Math.sin(Math.PI * p);
+      this.cam = {
+        cx: from.cx + (target.cx - from.cx) * e,
+        cy: from.cy + (target.cy - from.cy) * e,
+        k: Math.exp(lk),
+      };
+      this.apply();
+      if (p < 1) this.raf = requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
+  }
+
+  fitPlant(dur?: number) {
+    this.flyTo(this.fitRectCam(PLANT_RECT, 36), dur);
+  }
+
+  fitHall(id: HallId, dur?: number) {
+    const h = HALLS.find((x) => x.id === id)!;
+    this.flyTo(this.fitRectCam({ x: h.x - 110, y: h.y - 70, w: h.w + 220, h: h.h + 120 }, 24), dur);
+  }
+
+  focusPoint(x: number, y: number, minK?: number, dur?: number) {
+    const hallK = (() => {
+      const h = HALLS[0];
+      return this.fitRectCam({ x: 0, y: 0, w: h.w + 80, h: h.h + 100 }, 30, 0).k;
+    })();
+    const k = Math.max(this.cam.k, minK ?? hallK * 1.05);
+    this.flyTo({ cx: x + this.inset / (2 * k), cy: y, k }, dur);
+  }
+
+  zoomBy(f: number) {
+    const k = this.clampK(this.cam.k * f);
+    this.flyTo({ ...this.cam, k }, 380);
+  }
+
+  setInset(px: number) {
+    this.inset = px;
+  }
+
+  wasDrag() {
+    return performance.now() - this.lastDragAt < 120;
+  }
+
+  screenToWorld(px: number, py: number) {
+    const { cx, cy, k } = this.cam;
+    return { x: cx + (px - this.W / 2) / k, y: cy + (py - this.H / 2) / k };
+  }
+
+  private clampK(k: number) {
+    const pk = this.plantK;
+    return Math.max(pk * 0.7, Math.min(pk * 9, k));
+  }
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    cancelAnimationFrame(this.raf);
+    const rect = this.host!.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    const f = Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0016));
+    const w = this.screenToWorld(px, py);
+    const k = this.clampK(this.cam.k * f);
+    this.cam = { cx: w.x - (px - this.W / 2) / k, cy: w.y - (py - this.H / 2) / k, k };
+    this.apply();
+  };
+
+  private onDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    const el = e.target as Element;
+    if (el.closest('.map-ui')) return;
+    this.drag = { x: e.clientX, y: e.clientY, cx: this.cam.cx, cy: this.cam.cy, moved: false, id: e.pointerId };
+  };
+
+  private onMove = (e: PointerEvent) => {
+    const d = this.drag;
+    if (!d) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < 5) return;
+    if (!d.moved) {
+      d.moved = true;
+      cancelAnimationFrame(this.raf);
+      this.svg?.classList.add('dragging');
+      }
+    this.cam = { ...this.cam, cx: d.cx - dx / this.cam.k, cy: d.cy - dy / this.cam.k };
+    this.apply();
+  };
+
+  private onUp = () => {
+    if (this.drag?.moved) this.lastDragAt = performance.now();
+    this.drag = null;
+    this.svg?.classList.remove('dragging');
+  };
+}
+
+export const camera = new CameraController();

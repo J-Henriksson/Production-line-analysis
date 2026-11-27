@@ -1,0 +1,163 @@
+// Ripple: how one flaw travels through the plant.
+// Turns a scenario's causal steps into live state, map geometry and reach figures.
+
+import {
+  DOWNSTREAM, FLOWS, HALLS, LINKS, STATIONS, STATION_BY_ID, flowPoints, hallOfNode, linkPoints, worldPos,
+  type HallId, type Pt,
+} from '../data/plant';
+import type { RippleStep, Scenario } from '../data/scenarios';
+import type { IncidentRT, StationRT } from './store';
+
+/** cause = where it started · breach = below threshold · degrading = inside the warning band
+ *  drift = measurably off but within limits · exposed = will be reached · pending = not reached */
+export type StepState = 'cause' | 'breach' | 'degrading' | 'drift' | 'exposed' | 'pending' | 'cleared';
+
+export const STEP_LABEL: Record<StepState, string> = {
+  cause: 'Cause',
+  breach: 'Breach',
+  degrading: 'Degrading',
+  drift: 'Drifting',
+  exposed: 'Exposed',
+  pending: 'Not reached',
+  cleared: 'Cleared',
+};
+
+export const isHit = (s: StepState) => s === 'cause' || s === 'breach' || s === 'degrading' || s === 'drift';
+
+const DRIFT = 0.015;
+
+export function stepStates(sc: Scenario, inc: IncidentRT | undefined, st: Record<string, StationRT>, support: number): StepState[] {
+  const resolved = inc?.resolvedAt != null;
+  const out: StepState[] = [];
+  for (const step of sc.steps) {
+    const r = st[step.node];
+    let s: StepState;
+    if (!inc) s = 'pending';
+    else if (r) {
+      if (r.status === 'alert') s = 'breach';
+      else if (r.status === 'warn') s = 'degrading';
+      else if (r.effect > DRIFT) s = 'drift';
+      else if (resolved) s = 'cleared';
+      else if (r.risk) s = 'exposed';
+      else s = 'pending';
+    } else if (step.node === 'SUP') s = resolved ? 'cleared' : 'cause';
+    else if (resolved) s = 'cleared';
+    else if (sc.impact.field > 0 && support > 6) s = 'breach';
+    else s = out.some((x) => x === 'breach') ? 'exposed' : 'pending';
+    out.push(s);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Geometry: follow the real conveyors between two nodes (rework loops included)
+// ---------------------------------------------------------------------------
+
+interface GEdge {
+  to: string;
+  pts: Pt[];
+}
+const G: Record<string, GEdge[]> = {};
+for (const f of FLOWS) (G[f.from] ??= []).push({ to: f.to, pts: flowPoints(f) });
+for (const l of LINKS) (G[l.from] ??= []).push({ to: l.to, pts: linkPoints(l) });
+
+const pathCache = new Map<string, Pt[]>();
+
+export function pathBetween(a: string, b: string): Pt[] {
+  const key = `${a}>${b}`;
+  const hit = pathCache.get(key);
+  if (hit) return hit;
+  const prev = new Map<string, { from: string; pts: Pt[] }>();
+  const q = [a];
+  const seen = new Set([a]);
+  while (q.length) {
+    const n = q.shift()!;
+    if (n === b) break;
+    for (const e of G[n] ?? []) {
+      if (seen.has(e.to)) continue;
+      seen.add(e.to);
+      prev.set(e.to, { from: n, pts: e.pts });
+      q.push(e.to);
+    }
+  }
+  let pts: Pt[];
+  if (!prev.has(b)) pts = [worldPos(a), worldPos(b)];
+  else {
+    const segs: Pt[][] = [];
+    for (let n = b; n !== a; n = prev.get(n)!.from) segs.unshift(prev.get(n)!.pts);
+    pts = [];
+    for (const seg of segs) for (const p of seg) {
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(last.x - p.x, last.y - p.y) > 0.5) pts.push(p);
+    }
+  }
+  pathCache.set(key, pts);
+  return pts;
+}
+
+export function stepFrom(sc: Scenario, i: number): string | null {
+  if (i === 0) return null;
+  return sc.steps[i].via ?? sc.steps[i - 1].node;
+}
+
+// ---------------------------------------------------------------------------
+// Reach: plant-wide figures for "how far has it gone"
+// ---------------------------------------------------------------------------
+
+export type ZoneState = 'clear' | 'exposed' | 'hit' | 'breach';
+export type ZoneId = 'SUP' | HallId | 'CUST';
+export const ZONES: { id: ZoneId; label: string }[] = [
+  { id: 'SUP', label: 'Supply' },
+  ...HALLS.map((h) => ({ id: h.id as ZoneId, label: h.short })),
+  { id: 'CUST', label: 'Field' },
+];
+
+export interface Reach {
+  zones: Record<ZoneId, ZoneState>;
+  hit: number; // stations measurably affected
+  exposed: number; // stations downstream that will be reached
+  halls: number; // halls touched either way
+}
+
+export function plantReach(st: Record<string, StationRT>, open: { sc: Scenario; states: StepState[] }[]): Reach {
+  const zones = Object.fromEntries(ZONES.map((z) => [z.id, 'clear'])) as Record<ZoneId, ZoneState>;
+  const up = (z: ZoneId, s: ZoneState) => {
+    const rank = { clear: 0, exposed: 1, hit: 2, breach: 3 };
+    if (rank[s] > rank[zones[z]]) zones[z] = s;
+  };
+  let hit = 0;
+  let exposed = 0;
+  for (const d of STATIONS) {
+    const r = st[d.id];
+    if (r.status === 'alert') {
+      hit++;
+      up(d.hall, 'breach');
+    } else if (r.status === 'warn' || r.effect > DRIFT) {
+      hit++;
+      up(d.hall, 'hit');
+    } else if (r.risk) {
+      exposed++;
+      up(d.hall, 'exposed');
+    }
+  }
+  for (const { sc, states } of open) {
+    sc.steps.forEach((step, i) => {
+      if (step.node !== 'SUP' && step.node !== 'CUST') return;
+      const s = states[i];
+      if (s === 'cause' || s === 'breach') up(step.node, 'breach');
+      else if (s === 'exposed') up(step.node, 'exposed');
+    });
+  }
+  const halls = HALLS.filter((h) => zones[h.id] !== 'clear').length;
+  return { zones, hit, exposed, halls };
+}
+
+/** Static blast radius: how much of the plant sits downstream of each station. */
+export const BLAST = STATIONS.map((d) => {
+  const down = [...DOWNSTREAM[d.id]].filter((n) => STATION_BY_ID[n]);
+  const halls = new Set(down.map((n) => hallOfNode(n)).filter((h) => h && h !== d.hall));
+  return { id: d.id, stations: down.length, halls: halls.size, field: DOWNSTREAM[d.id].has('CUST') };
+}).sort((a, b) => b.stations - a.stations);
+
+export const stepUnits = (s: RippleStep) => s.units ?? 0;
+export const ladderSek = (sc: Scenario) => sc.ladder.map((r) => r.per * r.units);
