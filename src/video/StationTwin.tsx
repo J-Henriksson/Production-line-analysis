@@ -1,4 +1,4 @@
-// 3D model of a station. The work surface carries the procedural scene from
+// 3D model of a station. The work surface carries the scene from
 // scenes.ts (the same one the model detects on); around it stands a simple
 // line-drawn rig for the machine and the camera that watches it.
 // Drag to orbit, scroll to zoom.

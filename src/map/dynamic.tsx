@@ -1,16 +1,16 @@
-// Live drawing layers driven by the simulation store.
+// Live drawing layers driven by the store.
 //
 // One drawing, four altitudes. What a mark means stays the same at every zoom:
 // a square frame is a machine, the dot inside it is the product it makes.
 import { memo, useMemo, type ReactNode } from 'react';
 import {
   CELL, CHAIN, DOWNSTREAM, EXTERNALS, EXT_BY_ID, FLOWS, HALLS, HALL_BY_ID, LINKS, ORG, PORT_BY_ID, SERVICES, SITE_RECT, STATIONS, STATION_BY_ID,
-  edgeValue, flowPoints, linkPoints, polyLength, roundedPath, serviceUsers, valueOfNode, weightOf, worldPos,
+  edgeValue, flowPoints, flowUph, linkPoints, linkUph, polyLength, roundedPath, serviceUsers, valueOfNode, weightOf, worldPos,
   type ChainNode, type HallId, type Pt, type StationDef,
 } from '../data/plant';
 import { FEEDS, feedUrl } from '../data/feeds';
 import {
-  activeIncidents, allHallSummaries, components, lostToday, nodeState, oee, plantOEE, topDefect, useSim,
+  activeIncidents, allHallSummaries, components, lostToday, nodeState, oee, plantOEE, topDefect, unitsPerSecond, useSim,
   type MachState, type NodeState, type StationRT,
 } from '../sim/store';
 import { atRisk, isHit, pathBetween, stepFrom, stepStates, type StepState } from '../sim/ripple';
@@ -160,13 +160,26 @@ interface EdgeProps {
   rework?: boolean;
   reach?: boolean;
   w: number; // line weight in pixels: what a part is worth on this stretch
+  uph: number; // parts per hour this belt carries
 }
 
-const Edge = memo(function Edge({ id, pts, state, big, rework, reach, w }: EdgeProps) {
+/**
+ * Parts ride one station apart on every belt, so a belt's speed is its throughput times this
+ * spacing: a part takes one machine cycle to reach the next machine.
+ */
+const PITCH = 170;
+
+const Edge = memo(function Edge({ id, pts, state, big, rework, reach, w, uph }: EdgeProps) {
   const d = roundedPath(pts, big ? 14 : 8);
   const len = polyLength(pts);
-  const dur = Math.max(1.8, len / (big ? 54 : 34));
-  const n = Math.max(1, Math.round(len / (big ? 78 : 56)));
+  const rate = unitsPerSecond(uph); // parts per second onto this belt, the same pace the counters run at
+  // One part is released every 1/rate seconds and rides the belt at PITCH * rate. Each drawn part
+  // loops through `n` release slots: it travels for `ride` of that loop and waits out of sight for the rest.
+  const n = Math.max(1, Math.ceil(len / PITCH - 1e-6));
+  const loop = rate > 0 ? n / rate : 0;
+  const ride = Math.min(1, len / PITCH / n);
+  const whole = ride > 0.999;
+  const dur = `${loop.toFixed(3)}s`;
   const pid = `p-${id}`;
   const pw = big ? 8 : 5.5;
   const ph = big ? 5 : 3.6;
@@ -174,14 +187,27 @@ const Edge = memo(function Edge({ id, pts, state, big, rework, reach, w }: EdgeP
     <g className={`edge e-${state} ${big ? 'big' : ''} ${rework ? 'rework' : ''} ${reach ? 'rc' : ''}`}>
       <path d={d} className="belt" />
       <path d={d} id={pid} className="line" style={{ strokeWidth: w }} />
-      {!rework || state !== 'ok'
-        ? Array.from({ length: n }, (_, i) => (
-            <rect key={`${state}-${i}`} x={-pw / 2} y={-ph / 2} width={pw} height={ph} className={`part ${state !== 'ok' && i % 2 === 0 ? 'bad' : ''}`}>
-              <animateMotion dur={`${dur.toFixed(2)}s`} begin={`${(-(i * dur) / n).toFixed(2)}s`} repeatCount="indefinite" rotate="auto">
-                <mpath href={`#${pid}`} />
-              </animateMotion>
-            </rect>
-          ))
+      {rate > 0 && (!rework || state !== 'ok')
+        ? Array.from({ length: n }, (_, i) => {
+            // releases are timed from the drawing's own clock, so every belt on a line steps together
+            const begin = `${(-i / rate).toFixed(3)}s`;
+            return (
+              <rect key={`${state}-${i}`} x={-pw / 2} y={-ph / 2} width={pw} height={ph} className={`part ${state !== 'ok' && i % 2 === 0 ? 'bad' : ''}`}>
+                {whole ? (
+                  <animateMotion dur={dur} begin={begin} repeatCount="indefinite" rotate="auto">
+                    <mpath href={`#${pid}`} />
+                  </animateMotion>
+                ) : (
+                  <>
+                    <animateMotion dur={dur} begin={begin} repeatCount="indefinite" rotate="auto" calcMode="linear" keyPoints="0;1;1" keyTimes={`0;${ride.toFixed(4)};1`}>
+                      <mpath href={`#${pid}`} />
+                    </animateMotion>
+                    <animate attributeName="visibility" calcMode="discrete" values="visible;hidden" keyTimes={`0;${ride.toFixed(4)}`} dur={dur} begin={begin} repeatCount="indefinite" />
+                  </>
+                )}
+              </rect>
+            );
+          })
         : null}
     </g>
   );
@@ -195,7 +221,7 @@ export function FlowsLayer() {
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group" data-hall={h.id}>
           {FLOWS.filter((f) => (STATION_BY_ID[f.from]?.hall ?? PORT_BY_ID[f.from]?.hall) === h.id).map((f, i) => (
-            <Edge key={`${f.from}-${f.to}-${i}`} id={`${f.from}-${f.to}`.replace(/\./g, '_')} pts={flowPoints(f)} state={out[f.from] ?? 'ok'} rework={f.rework} reach={!!hv && !f.rework && (f.from === hv.id || hv.set.has(f.from))} w={f.rework ? 1.25 : weightOf(edgeValue(f.from, f.to))} />
+            <Edge key={`${f.from}-${f.to}-${i}`} id={`${f.from}-${f.to}`.replace(/\./g, '_')} pts={flowPoints(f)} state={out[f.from] ?? 'ok'} rework={f.rework} reach={!!hv && !f.rework && (f.from === hv.id || hv.set.has(f.from))} w={f.rework ? 1.25 : weightOf(edgeValue(f.from, f.to))} uph={flowUph(f.from, f.to, f.rework)} />
           ))}
         </g>
       ))}
@@ -212,7 +238,7 @@ export function LinksLayer() {
         const state = out[l.from] ?? 'ok';
         return (
           <g key={l.id}>
-            <Edge id={`L-${l.id}`} pts={linkPoints(l)} state={state} big rework={l.rework} reach={!!hv && !l.rework && hv.set.has(l.from)} w={l.rework ? 1.25 : weightOf(valueOfNode(l.from))} />
+            <Edge id={`L-${l.id}`} pts={linkPoints(l)} state={state} big rework={l.rework} reach={!!hv && !l.rework && hv.set.has(l.from)} w={l.rework ? 1.25 : weightOf(valueOfNode(l.from))} uph={linkUph(l)} />
             {l.labelAt && (
               <Scr x={l.labelAt[0]} y={l.labelAt[1]} className={`link-label lv-plant e-${state}`}>
                 <text textAnchor="middle" y={3}>{l.label}{!l.rework && <tspan className="ll-v" dx={7}>SEK {sek(valueOfNode(l.from))} each</tspan>}</text>

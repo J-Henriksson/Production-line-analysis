@@ -5,7 +5,7 @@ import { useSim } from '../sim/store';
 import { useUI } from '../sim/ui';
 import { Icon } from '../components/Icon';
 
-/** Demo controls: start or clear the scripted flaws. */
+/** Scenario controls: start or clear a flaw. */
 export function Scenarios() {
   const open = useUI((s) => s.scenariosOpen);
   const incidents = useSim((s) => s.incidents);

@@ -1,4 +1,4 @@
-// Scripted incidents for the demo. Each one degrades a set of stations over time
+// Incidents. Each one degrades a set of stations over time
 // and carries the "detective" narrative: suspects, evidence, impact, actions.
 
 import type { HallId } from './plant';

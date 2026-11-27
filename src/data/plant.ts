@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Plant model: a fictional pump manufacturer. Everything here is demo data.
+// Plant model: a pump manufacturer.
 // World coordinates: 1 unit ≈ 0.1 m. Halls hold stations in local coordinates.
 //
 // The layout follows how Nordic heavy manufacturers tend to build: goods in and
@@ -567,6 +567,38 @@ export function valueOfNode(id: string): number {
 export const edgeValue = (from: string, to: string) => LANE_VALUE[to] ?? valueOfNode(from);
 /** Line weight in screen pixels for a part of this value. Square root, so a 3,840 pump is not 60x a casting. */
 export const weightOf = (value: number) => 1 + 3.6 * Math.sqrt(Math.max(0, value) / PUMP_VALUE);
+
+// ---------------------------------------------------------------------------
+// Throughput: how many parts an hour each conveyor carries
+// ---------------------------------------------------------------------------
+
+/** The rework loop moves at the pace of the rework cell. */
+const REWORK_UPH = STATION_BY_ID.E5.uph;
+const lanesOut = (id: string) => FLOWS.filter((f) => f.from === id && !f.rework);
+
+/**
+ * Parts per hour on the conveyor from one node to the next.
+ * A machine with one way out sends everything it makes down that belt. Any other lane (in from a
+ * hall port, or one branch of a split) carries what the machine it feeds takes in.
+ */
+export function flowUph(from: string, to: string, rework?: boolean): number {
+  if (rework) return REWORK_UPH;
+  const a = STATION_BY_ID[from];
+  if (a && lanesOut(from).length === 1) return a.uph;
+  const b = STATION_BY_ID[to];
+  if (b) return b.uph;
+  // a branch that leaves the hall carries what the hall on the other side draws from it
+  const link = LINKS.find((l) => l.from === to);
+  return link ? linkUph(link) : a?.uph ?? 0;
+}
+
+/** Parts per hour on a link between halls: what the receiving hall draws, or else what the sending hall ships. */
+export function linkUph(l: LinkDef): number {
+  if (l.rework) return REWORK_UPH;
+  const drawn = lanesOut(l.to).reduce((sum, f) => sum + flowUph(f.from, f.to), 0);
+  if (drawn > 0) return drawn;
+  return FLOWS.filter((f) => f.to === l.from && !f.rework).reduce((sum, f) => sum + flowUph(f.from, f.to), 0);
+}
 
 for (const sv of SERVICES) {
   const users = STATIONS.filter((s) => s.hall === sv.hall && sv.uses.includes(s.equip));

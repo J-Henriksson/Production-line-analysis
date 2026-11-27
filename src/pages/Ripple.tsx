@@ -91,7 +91,7 @@ export function Ripple() {
           {calm && open.length === 0 && (
             <section className="rs">
               <h2>Nothing is travelling</h2>
-              <p className="rs-lead">All {STATIONS.length} machines are inside their own normal. Start a flaw from <b>Scenarios</b> to watch it move.</p>
+              <p className="rs-lead">All {STATIONS.length} machines are inside their own normal.</p>
             </section>
           )}
           {withStates.map(({ sc, states }) => (

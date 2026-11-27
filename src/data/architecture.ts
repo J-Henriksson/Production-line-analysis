@@ -1,6 +1,4 @@
-// Reference architecture for the production system. Nothing here is wired up:
-// the prototype replays simulated data in the browser. This file describes the
-// design the page draws.
+// The system architecture the Architecture page draws.
 
 export type Lane = 'site' | 'ingest' | 'lake' | 'reason' | 'act';
 

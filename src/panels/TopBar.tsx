@@ -41,7 +41,7 @@ export function TopBar() {
         <i className={theme} />{theme === 'light' ? 'Dark mode' : 'Light mode'}
       </button>
       <div className="top-pop">
-        <button className={`btn line ${scenariosOpen ? 'on' : ''}`} onClick={() => useUI.getState().setScenarios(!scenariosOpen)} title="Demo scenarios (D)">
+        <button className={`btn line ${scenariosOpen ? 'on' : ''}`} onClick={() => useUI.getState().setScenarios(!scenariosOpen)} title="Scenarios (D)">
           Scenarios
         </button>
         <Scenarios />

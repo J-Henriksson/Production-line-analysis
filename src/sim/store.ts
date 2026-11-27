@@ -22,6 +22,12 @@ const catchSaves = (def: StationDef) => Math.max(0, PUMP_VALUE - def.value) * SC
 /** Saved through quality control this year, up to the start of today's shift. */
 export const SAVED_BEFORE_TODAY = 14_180_000;
 export const TIME_SCALE = 14; // sim-seconds per real second, for forecast ETAs
+/**
+ * Parts a station rated at `uph` gets through per real second on screen. The one definition of
+ * production pace: the counters and the conveyors on the map both use it, so a part reaches a
+ * station each time its count goes up by one.
+ */
+export const unitsPerSecond = (uph: number) => (uph / 3600) * TIME_SCALE * 0.4;
 
 export interface StationRT {
   conf: number;
@@ -211,7 +217,7 @@ export const fmtClock = (ms: number, withMs = false) => {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${withMs ? '.' + p(d.getMilliseconds(), 3) : ''}`;
 };
 
-/** Plant minutes elapsed for a span of sim seconds (the demo runs faster than the clock). */
+/** Plant minutes elapsed for a span of sim seconds (the plant clock runs faster than the wall clock). */
 export const plantMin = (simSeconds: number) => (simSeconds * TIME_SCALE) / 60;
 
 export const camId = (s: StationDef) => `CAM-${s.hall}-${s.id.slice(1).padStart(2, '0')}`;
@@ -300,7 +306,7 @@ export const useSim = create<SimState>((set, get) => ({
 
       const surprise = clamp(0.05 + Math.max(0, def.baseline - conf) * 2.6 + Math.abs(noise) * 2 + Math.random() * 0.03, 0, 0.99);
       const pDef = clamp((1 - conf) * 0.9, 0, 1);
-      const inspectedInc = (def.uph / 3600) * TICK * TIME_SCALE * 0.4;
+      const inspectedInc = unitsPerSecond(def.uph) * TICK;
       const hitNow = !def.machineOnly && Math.random() < pDef * inspectedInc;
       const defects = prev.defects + (hitNow ? 1 : 0);
 

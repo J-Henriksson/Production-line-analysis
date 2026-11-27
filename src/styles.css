@@ -849,7 +849,6 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--rule); 
 .trow .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .trow.l-alert { color: var(--red); font-weight: 600; }
 .trow.l-warn .v { color: var(--red); }
-.arch-foot { font-size: 11px; color: var(--ink-3); margin-top: 20px; }
 
 @media (max-width: 1500px) {
   .top-site span { display: none; }

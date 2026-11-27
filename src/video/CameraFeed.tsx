@@ -1,10 +1,7 @@
-// The line camera: real footage (or this device's camera) with the model's
-// attention drawn on top. The overlay is computed from the pixels themselves:
-// each patch is compared with what the last frames predicted for it, and the
-// patches that deviate are marked. That is the "prediction error" a video
-// model reports, in miniature. Two things are scripted by the simulation: the
-// defect label, and how strongly the marks gather on the part while a station
-// is drifting.
+// The line camera (or this device's camera) with the model's attention drawn
+// on top. The overlay is computed from the pixels themselves: each patch is
+// compared with what the last frames predicted for it, and the patches that
+// deviate are marked. That is the "prediction error" a video model reports.
 
 import { useEffect, useRef, useState } from 'react';
 import { STATION_BY_ID } from '../data/plant';
@@ -75,7 +72,7 @@ export function CameraFeed({ stationId, compact = false }: { stationId: string; 
       };
     }
     if (!feed) {
-      setProblem('No recording for this camera.');
+      setProblem('No picture from this camera.');
       return;
     }
     v.srcObject = null;
@@ -85,7 +82,7 @@ export function CameraFeed({ stationId, compact = false }: { stationId: string; 
       if (feed.offset && v.duration > feed.offset) v.currentTime = feed.offset;
       v.play().catch(() => {});
     };
-    const fail = () => setProblem('Recording not found. Add clips to public/feeds or switch to the 3D model.');
+    const fail = () => setProblem('No picture from this camera. Switch to the 3D model.');
     v.addEventListener('loadedmetadata', seek, { once: true });
     v.addEventListener('error', fail, { once: true });
     return () => {

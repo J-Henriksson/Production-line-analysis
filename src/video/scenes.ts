@@ -1,5 +1,5 @@
-// Procedural "camera" scenes for the live video feed. Each scene draws a
-// plausible industrial view and returns the regions the model attends to, so
+// Work-surface scenes for the 3D station model. Each scene draws an
+// industrial view and returns the regions the model attends to, so
 // the HUD can draw detections and a patch-level "surprise" heatmap.
 
 import type { PartKind, SceneKind } from '../data/plant';

@@ -1,6 +1,4 @@
-// Which recorded line camera each station plays. Clips live in public/feeds
-// (real factory footage, see public/feeds/CREDITS.md). Several stations share
-// a clip, so each gets its own start offset and mirroring to tell them apart.
+// Which line-camera feed each station shows, with its start offset and mirroring.
 
 export type FeedKey =
   | 'dock' | 'bench' | 'robot' | 'robot-2' | 'lathe' | 'mill' | 'cmm' | 'wash' | 'paint'

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useSim } from '../sim/store';
 import { useUI } from '../sim/ui';
 import { camera } from './camera';
 import { ChainLayer, ExternalLayer, FlowsLayer, HallLayer, LinksLayer, MachineLayer, PortsLayer, RippleLayer, ServiceLayer, StationsLayer } from './dynamic';
@@ -18,6 +19,15 @@ export function PlantMap() {
     if (!hostRef.current || !svgRef.current) return;
     return camera.attach(hostRef.current, svgRef.current);
   }, []);
+
+  // The belts run on the same clock as the counters: when production is paused, the parts stop too.
+  const running = useSim((s) => s.running);
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    if (running) svg.unpauseAnimations();
+    else svg.pauseAnimations();
+  }, [running]);
 
   return (
     <div className="map-wrap">

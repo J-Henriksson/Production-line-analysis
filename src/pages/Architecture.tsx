@@ -1,6 +1,5 @@
 // Architecture: how the production system is put together, and the route a
-// detected flaw takes through it. Reference design: the prototype itself
-// replays simulated data in the browser.
+// detected flaw takes through it.
 
 import { useMemo, useState } from 'react';
 import { CAMS, ORG, STATIONS, roundedPath } from '../data/plant';
@@ -130,7 +129,7 @@ export function Architecture() {
                 <><b className="mono">{flaw.sc.code}</b> {flaw.sc.short} is at <b>{head!.name}</b>{flaw.upto === FLAW_PATH.indexOf('app') ? ', waiting for a person to approve the actions.' : '.'}</>
               )
             ) : (
-              <>No flaw in the system. Start one from <b>Scenarios</b> and watch it move through these boxes.</>
+              <>No flaw in the system.</>
             )}
           </div>
           <svg viewBox={`0 0 ${W} ${H}`} className="arch-svg">
@@ -227,7 +226,6 @@ export function Architecture() {
         </section>
         <Tail />
       </div>
-      <p className="arch-foot">Reference design for production. This prototype replays simulated data in the browser; no backend is connected.</p>
     </main>
   );
 }
