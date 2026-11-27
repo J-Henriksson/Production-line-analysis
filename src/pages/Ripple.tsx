@@ -16,9 +16,10 @@ import { SOURCE } from '../panels/CaseFile';
 import { ReachStrip, fmtSEK } from '../panels/Rail';
 import { useUI } from '../sim/ui';
 
-const ROW = 17;
+const ROW = 15;
 const GAP = 1;
-const HALL_GAP = 13;
+const HALL_GAP = 9;
+const MSTRIP = 4; // bottom of each row: the machine's own drift
 const FLOOR = 0.034; // drift smaller than this is treated as normal
 const FUTURE = 0.2; // share of the width given to what has not happened yet
 
@@ -57,15 +58,15 @@ export function Ripple() {
         <div className="pg-title">
           <h1>Ripple</h1>
           <p>
-            A flaw rarely stays where it starts. Each row is one camera station, in the order parts move through the plant. Ink appears only where a station has drifted from its own normal, so a spreading problem reads as a stain stepping down the page.
+            A flaw rarely stays where it starts. Each row is one machine, in the order parts move through the plant. Red is the product drifting from its own normal; the ink line under it is the machine doing the same. A spreading problem reads as a stain stepping down the page.
           </p>
         </div>
         <div className="pg-reach">
           <ReachStrip bare />
           <dl className="pg-figs">
-            <div className={reach.hit ? 'bad' : ''}><dd>{reach.hit}</dd><dt>stations affected</dt></div>
+            <div className={reach.hit ? 'bad' : ''}><dd>{reach.hit}</dd><dt>machines affected</dt></div>
             <div className={reach.exposed ? 'warn' : ''}><dd>{reach.exposed}</dd><dt>exposed downstream</dt></div>
-            <div><dd>{reach.halls}<small>/6</small></dd><dt>halls touched</dt></div>
+            <div><dd>{reach.halls}<small>/{HALLS.length}</small></dd><dt>halls touched</dt></div>
             <div className={sek ? 'bad' : ''}><dd>{sek ? fmtSEK(sek) : '0'}</dd><dt>SEK at risk</dt></div>
           </dl>
         </div>
@@ -76,8 +77,8 @@ export function Ripple() {
           <header className="seis-h">
             <h2>Plant seismograph</h2>
             <div className="seis-key">
-              <span><i className="k-dev" />drift from normal</span>
-              <span><i className="k-breach" />below alert threshold</span>
+              <span><i className="k-dev" />product drift</span>
+              <span><i className="k-breach" />machine drift</span>
               <span><i className="k-expo" />exposed, not yet reached</span>
               <span><i className="k-fc" />predicted breach</span>
               <span><i className="k-route" />route of the flaw</span>
@@ -90,7 +91,7 @@ export function Ripple() {
           {calm && open.length === 0 && (
             <section className="rs">
               <h2>Nothing is travelling</h2>
-              <p className="rs-lead">All {STATIONS.length} stations are inside their own normal. Start a flaw from <b>Scenarios</b> to watch it move.</p>
+              <p className="rs-lead">All {STATIONS.length} machines are inside their own normal. Start a flaw from <b>Scenarios</b> to watch it move.</p>
             </section>
           )}
           {withStates.map(({ sc, states }) => (
@@ -173,18 +174,23 @@ function Seismograph() {
           const v = Math.min(1, (dev - FLOOR) / 0.18);
           ctx.fillStyle = red;
           ctx.globalAlpha = 0.14 + v * 0.86;
-          ctx.fillRect((off + j) * cell, y, cell + 0.6, ROW);
-          if (h[j] < s.threshold) {
-            ctx.globalAlpha = 1;
-            ctx.fillStyle = ink;
-            ctx.fillRect((off + j) * cell, y + ROW - 2.5, cell + 0.6, 2.5);
-          }
+          ctx.fillRect((off + j) * cell, y, cell + 0.6, ROW - MSTRIP);
+        }
+        // the machine's own drift, in ink along the bottom of the row
+        const hh = r.hHist;
+        const hoff = HIST - hh.length;
+        ctx.fillStyle = ink;
+        for (let j = 0; j < hh.length; j++) {
+          const dev = def.health - hh[j];
+          if (dev < 0.03) continue;
+          ctx.globalAlpha = Math.min(1, 0.25 + ((dev - 0.03) / 0.16) * 0.75);
+          ctx.fillRect((hoff + j) * cell, y + ROW - MSTRIP, cell + 0.6, MSTRIP);
         }
         ctx.globalAlpha = 1;
         // what has not happened yet
         const fx = nowX + 1;
         const fw = w - fx;
-        if (r.status === 'alert') {
+        if (r.status === 'alert' || r.mstatus === 'fault') {
           ctx.fillStyle = red;
           ctx.globalAlpha = 0.16;
           ctx.fillRect(fx, y, fw, ROW);
@@ -297,7 +303,7 @@ function Seismograph() {
         ))}
         {ROWS.map(({ id, y }) => {
           const def = STATION_BY_ID[id];
-          const state = nodeState(st[id]);
+          const state = st[id].mstatus !== 'ok' && nodeState(st[id]) !== 'alert' ? 'warn' : nodeState(st[id]);
           return (
             <button key={id} className={`sl st-${state}`} style={{ top: y, height: ROW }} onClick={() => selectStation(id)} title="Open this station">
               <span>{def.name}</span>
@@ -314,7 +320,7 @@ function Seismograph() {
           const state = nodeState(r);
           return (
             <span key={id} className={`sv st-${state}`} style={{ top: y, height: ROW }}>
-              {r.conf.toFixed(2)}
+              {STATION_BY_ID[id].machineOnly ? `${(r.health * 100).toFixed(0)}%` : r.conf.toFixed(2)}
             </span>
           );
         })}

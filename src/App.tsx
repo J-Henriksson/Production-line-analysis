@@ -28,7 +28,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea')) return;
+      if ((e.target as HTMLElement).closest?.('input, textarea')) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const ui = useUI.getState();
       const sim = useSim.getState();
@@ -40,7 +40,9 @@ export default function App() {
           ui.select(null);
           ui.setSupport(false);
           camera.setInset(0);
-        } else if (ui.level === 'floor') camera.fitPlant();
+        } else if (ui.level === 'machine' && ui.focusHall) camera.fitHall(ui.focusHall);
+        else if (ui.level === 'floor') camera.fitPlant();
+        else if (ui.level === 'plant') camera.fitChain();
       } else if (k === 'd') ui.setScenarios(!ui.scenariosOpen);
       else if (k === 'r') sim.reset();
       else if (k === 'f') {

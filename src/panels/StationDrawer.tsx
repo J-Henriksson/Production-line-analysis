@@ -1,6 +1,6 @@
 import { Suspense, lazy } from 'react';
 import { EXT_BY_ID, HALL_BY_ID, ORG, STATION_BY_ID, directNeighbors } from '../data/plant';
-import { camId, incidentForStation, nodeState, topDefect, useSim } from '../sim/store';
+import { camId, components, incidentForStation, nodeState, oee, topDefect, useSim } from '../sim/store';
 import { BLAST } from '../sim/ripple';
 import { useUI } from '../sim/ui';
 import { ConfidenceChart } from '../components/ConfidenceChart';
@@ -8,7 +8,7 @@ import { Icon } from '../components/Icon';
 import { CameraFeed } from '../video/CameraFeed';
 import { camera } from '../map/camera';
 import { selectStation } from '../map/dynamic';
-import { STATE_LABEL } from '../map/MapUI';
+import { MACH_LABEL, STATE_LABEL } from '../map/MapUI';
 
 const StationTwin = lazy(() => import('../video/StationTwin'));
 
@@ -43,6 +43,9 @@ function Drawer({ id }: { id: string }) {
     return { c: isTop ? defect : c, p: pBad * share };
   });
   const defectRate = (r.defects / Math.max(1, r.inspected)) * 100;
+  const comps = components(def, r);
+  const o = oee(def, r);
+  const solo = !!def.machineOnly; // a utility: no camera, no product
 
   return (
     <div className={`drawer st-${state}`}>
@@ -50,13 +53,15 @@ function Drawer({ id }: { id: string }) {
         <div className="dr-code mono">{def.code}</div>
         <div className="dr-titles">
           <h2>{def.name}</h2>
-          <p>Hall {hall.id} · {hall.name} · <span className="mono">{camId(def)}</span></p>
+          <p>Hall {hall.id} · {hall.name} · <span className="mono">{solo ? 'no camera' : camId(def)}</span></p>
         </div>
-        <span className={`tag t-${state}`}>{STATE_LABEL[state]}</span>
+        {r.mstatus !== 'ok' && <span className="tag t-alert">Machine {MACH_LABEL[r.mstatus].toLowerCase()}</span>}
+        {!solo && <span className={`tag t-${state}`}>{STATE_LABEL[state]}</span>}
         <button className="x" onClick={close} title="Close (Esc)"><Icon name="close" /></button>
       </header>
 
       <div className="dr-scroll">
+        {!solo && (<>
         <div className="seg">
           <button className={media === 'camera' ? 'on' : ''} onClick={() => useUI.getState().setMedia('camera')}><Icon name="camera" /> Line camera</button>
           <button className={media === 'model' ? 'on' : ''} onClick={() => useUI.getState().setMedia('model')}><Icon name="cube" /> 3D model</button>
@@ -94,10 +99,49 @@ function Drawer({ id }: { id: string }) {
 
         <section className="sec">
           <header className="sec-h">
-            <h3>Quality confidence</h3>
+            <h3>Product · quality confidence</h3>
             {r.forecast != null && <span className="tag t-fc">breach predicted in ~{r.forecast} min</span>}
           </header>
           <ConfidenceChart data={r.hist} threshold={thr} forecast={r.forecast} />
+        </section>
+        </>)}
+
+        <section className="sec">
+          <header className="sec-h">
+            <h3>Machine</h3>
+            <span>{MACH_LABEL[r.mstatus]}</span>
+          </header>
+          <dl className="figs mfigs">
+            <div className={`lead ${r.mstatus !== 'ok' ? 'bad' : ''}`}>
+              <dt>Health</dt>
+              <dd className="mono">{(r.health * 100).toFixed(0)}<i>%</i></dd>
+              <small>condition index</small>
+            </div>
+            <div>
+              <dt>OEE</dt>
+              <dd className="mono">{(o.oee * 100).toFixed(0)}<i>%</i></dd>
+              <small>A × P × Q</small>
+            </div>
+            <div>
+              <dt>Availability</dt>
+              <dd className="mono">{(o.a * 100).toFixed(0)}<i>%</i></dd>
+              <small>uptime this shift</small>
+            </div>
+            <div>
+              <dt>Performance</dt>
+              <dd className="mono">{(o.p * 100).toFixed(0)}<i>%</i></dd>
+              <small>against ideal cycle</small>
+            </div>
+          </dl>
+          <div className="comps">
+            {comps.map((c) => (
+              <div key={c.key} className={`cmp ${c.sev > 0.55 ? 'bad' : c.sev > 0.28 ? 'watch' : ''}`}>
+                <span>{c.name}</span>
+                <div className="bar"><div style={{ width: `${Math.max(2, c.sev * 100)}%` }} /></div>
+                <span className="mono v">{c.value.toFixed(c.dp)} {c.unit}</span>
+              </div>
+            ))}
+          </div>
         </section>
 
         {sc && (
@@ -125,7 +169,7 @@ function Drawer({ id }: { id: string }) {
             <h3>What this station touches</h3>
           </header>
           <p className="touch">
-            A flaw that starts here can reach <b>{blast.stations}</b> {blast.stations === 1 ? 'station' : 'stations'}
+            A {solo ? 'fault' : 'flaw'} that starts here can reach <b>{blast.stations}</b> {blast.stations === 1 ? 'machine' : 'machines'}
             {blast.halls > 0 && <> in <b>{blast.halls}</b> other {blast.halls === 1 ? 'hall' : 'halls'}</>}
             {blast.field && <>, then the customer</>}.
           </p>
@@ -141,6 +185,7 @@ function Drawer({ id }: { id: string }) {
           </div>
         </section>
 
+        {!solo && (<>
         <section className="sec">
           <header className="sec-h"><h3>Defect classes, last clip</h3></header>
           <div className="classes">
@@ -165,6 +210,7 @@ function Drawer({ id }: { id: string }) {
             <dt>Writes to</dt><dd className="mono">{ORG.catalog}.vision.inference_events</dd>
           </dl>
         </section>
+        </>)}
       </div>
     </div>
   );

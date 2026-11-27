@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { HALL_BY_ID, STATIONS, STATION_BY_ID, worldPos } from '../data/plant';
+import { CAMS, HALLS, HALL_BY_ID, STATIONS, STATION_BY_ID } from '../data/plant';
 import type { Scenario } from '../data/scenarios';
-import { activeIncidents, fmtClock, plantMin, useSim, type AlertItem, type IncidentRT } from '../sim/store';
+import { activeIncidents, fmtClock, plantMin, plantOEE, useSim, type AlertItem, type IncidentRT } from '../sim/store';
 import { STEP_LABEL, ZONES, isHit, plantReach, stepStates } from '../sim/ripple';
 import { useUI } from '../sim/ui';
 import { Sparkline } from '../components/Sparkline';
@@ -33,6 +33,9 @@ function Index() {
   const copq = useSim((s) => s.copq);
   const avoided = useSim((s) => s.avoided);
   const alerts = useSim((s) => STATIONS.filter((d) => s.st[d.id].status === 'alert').length);
+  const st = useSim((s) => s.st);
+  const m = plantOEE(st);
+  const faults = STATIONS.filter((d) => st[d.id].mstatus === 'fault').length;
   const qi = hist[hist.length - 1] * 100;
   const delta = qi - hist[0] * 100;
   const fpy = Math.min(99.4, 91.5 + (qi - 90) * 0.55);
@@ -40,7 +43,7 @@ function Index() {
     <section className="r-sec">
       <header className="r-h">
         <h2>Plant quality index</h2>
-        <span>{STATIONS.length} cameras</span>
+        <span>{CAMS.length} cameras</span>
       </header>
       <div className="idx">
         <div className={`idx-v ${alerts ? 'bad' : ''}`}>{qi.toFixed(1)}</div>
@@ -51,6 +54,8 @@ function Index() {
       </div>
       <dl className="kv">
         <div><dt>First-pass yield</dt><dd>{fpy.toFixed(1)}<small>%</small></dd></div>
+        <div className={faults ? 'bad' : ''}><dt>OEE · {STATIONS.length} machines</dt><dd>{(m.oee * 100).toFixed(1)}<small>%</small></dd></div>
+        <div className={faults ? 'bad' : ''}><dt>Machine health</dt><dd>{(m.health * 100).toFixed(1)}<small>%</small></dd></div>
         <div><dt>Units today</dt><dd>{Math.round(units).toLocaleString('sv-SE')}</dd></div>
         <div><dt>Cost of poor quality</dt><dd>{fmtSEK(copq)}<small>SEK</small></dd></div>
         <div className={avoided ? 'good' : ''}><dt>Exposure avoided</dt><dd>{avoided ? fmtSEK(avoided) : '0'}<small>SEK</small></dd></div>
@@ -95,10 +100,10 @@ export function ReachStrip({ bare = false }: { bare?: boolean }) {
       {strip}
       <p className="reach-line">
         {calm ? (
-          <>No flaw is travelling. All {STATIONS.length} stations within limits.</>
+          <>No flaw is travelling. All {STATIONS.length} machines within limits.</>
         ) : (
           <>
-            <b>{reach.hit}</b> {reach.hit === 1 ? 'station' : 'stations'} affected, <b>{reach.exposed}</b> more exposed downstream, across <b>{reach.halls}</b> of 6 halls.
+            <b>{reach.hit}</b> {reach.hit === 1 ? 'machine' : 'machines'} affected, <b>{reach.exposed}</b> more exposed downstream, across <b>{reach.halls}</b> of {HALLS.length} halls.
           </>
         )}
       </p>
@@ -121,8 +126,10 @@ function Incident({ sc, inc }: { sc: Scenario; inc: IncidentRT }) {
     if (STATION_BY_ID[node]) selectStation(node);
     else if (node === 'CUST') useUI.getState().setSupport(true);
     else {
-      const p = worldPos(node);
-      camera.focusPoint(p.x + 200, p.y);
+      // the cause sits outside the fence: step back until the supply chain is in view
+      useUI.getState().select(null);
+      camera.setInset(0);
+      camera.fitChain();
     }
   };
   return (

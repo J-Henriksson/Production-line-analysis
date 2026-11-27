@@ -7,7 +7,8 @@ export interface Effect {
   station: string;
   delay: number; // s after incident start
   ramp: number; // s to reach full magnitude
-  mag: number; // confidence drop at full effect
+  mag: number; // drop at full effect
+  comp?: string; // machine effects only: the component that is failing
 }
 
 export type SourceKind = 'vision' | 'mes' | 'erp' | 'crm' | 'iot';
@@ -24,6 +25,7 @@ export interface RippleStep {
   kind: StepKind; // which data source shows it
   units?: number; // suspect units sitting at this stage
   cause?: boolean;
+  chain?: string; // the supplier or customer this step points at, beyond the fence
 }
 
 export interface LadderRung {
@@ -41,7 +43,8 @@ export interface Scenario {
   origin: string;
   hall: HallId;
   defect: string;
-  effects: Effect[];
+  effects: Effect[]; // what happens to product quality
+  machine: Effect[]; // what happens to machine health. Empty means the machines are fine.
   supportCases: number;
   rootCause: { title: string; confidence: number; summary: string };
   suspects: { label: string; p: number; detail: string }[];
@@ -72,6 +75,7 @@ export const SCENARIOS: Scenario[] = [
       { station: 'E5', delay: 20, ramp: 18, mag: 0.085 },
       { station: 'D3', delay: 26, ramp: 18, mag: 0.065 },
     ],
+    machine: [],
     supportCases: 17,
     rootCause: {
       title: 'Supplier lot SL-2291 · EPDM shaft seals (SUP-114)',
@@ -92,7 +96,7 @@ export const SCENARIOS: Scenario[] = [
       { kind: 'erp', source: 'erp.supplier_lots', text: 'Incoming QC measured 68 Shore A on SL-2291 — inside tolerance (70 ± 3) but at the lower edge. Previous 12 lots averaged 70.4.', stat: '68 ShA' },
     ],
     steps: [
-      { node: 'SUP', cause: true, kind: 'supplier', title: 'Seal lot SL-2291', lag: 'day 0', pin: 'Lot SL-2291 · 68 Shore A', what: 'EPDM seals 2 Shore A softer than nominal. Still inside the 70 ± 3 tolerance.' },
+      { node: 'SUP', chain: 'S3', cause: true, kind: 'supplier', title: 'Seal lot SL-2291', lag: 'day 0', pin: 'Lot SL-2291 · 68 Shore A', what: 'EPDM seals 2 Shore A softer than nominal. Still inside the 70 ± 3 tolerance.' },
       { node: 'A3', kind: 'erp', title: 'Seal & O-ring QC', lag: '+0 min', pin: 'Passed at tolerance edge', what: 'Measured 68 Shore A and passed. Nothing was out of spec, so nothing was flagged.' },
       { node: 'D2', kind: 'vision', title: 'Seal Press S3', lag: '+9 min', pin: 'Seats 0.4 mm off-axis', units: 96, what: 'The softer seals seat 0.3–0.5 mm off-axis in 23 % of press cycles.' },
       { node: 'E1', kind: 'mes', title: 'Hydrostatic Leak Test', lag: '+38 min', pin: 'Leak fails 4.5×', units: 64, what: 'Leak-test failures climb from 2.6 % to 11.8 % on pumps carrying this lot.' },
@@ -130,11 +134,12 @@ export const SCENARIOS: Scenario[] = [
     hall: 'B',
     defect: 'chatter_marks',
     effects: [
-      { station: 'B2', delay: 0, ramp: 55, mag: 0.24 },
+      { station: 'B2', delay: 9, ramp: 46, mag: 0.24 },
       { station: 'B5', delay: 14, ramp: 40, mag: 0.13 },
       { station: 'D1', delay: 22, ramp: 30, mag: 0.065 },
       { station: 'E3', delay: 28, ramp: 30, mag: 0.1 },
     ],
+    machine: [{ station: 'B2', delay: 0, ramp: 36, mag: 0.31, comp: 'spindle' }],
     supportCases: 0,
     rootCause: {
       title: 'Spindle bearing wear · CNC Lathe M7',
@@ -189,6 +194,7 @@ export const SCENARIOS: Scenario[] = [
       { station: 'C4', delay: 9, ramp: 26, mag: 0.14 },
       { station: 'D1', delay: 18, ramp: 26, mag: 0.065 },
     ],
+    machine: [{ station: 'C3', delay: 0, ramp: 24, mag: 0.2, comp: 'tc' }],
     supportCases: 0,
     rootCause: {
       title: 'Zone 3 thermocouple drift · Curing Oven OVN-3',
@@ -228,6 +234,71 @@ export const SCENARIOS: Scenario[] = [
       q: 'Is the oven actually too cold, or is the camera wrong?',
       a: 'The oven is too cold. The thermal camera is cross-checked against two reference emitters in frame and agrees with them within 1.5 °C. Zone 3 is the only zone where the controller reports setpoint while heater duty drops, which is the signature of a thermocouple reading high. Adhesion failures at CI-1 started 18 minutes after the drift began, matching oven dwell time.',
       cites: ['quality.vision.thermal_frames', 'iot.oven_controller', 'mes.coating_tests'],
+    },
+  },
+  {
+    id: 'air',
+    code: 'INC-2301',
+    title: 'Compressed-air pressure sag → under-torqued joints across assembly',
+    short: 'Air pressure sag',
+    origin: 'D5',
+    hall: 'D',
+    defect: 'under_torque',
+    effects: [
+      { station: 'D5', delay: 10, ramp: 30, mag: 0.25 },
+      { station: 'D1', delay: 15, ramp: 26, mag: 0.085 },
+      { station: 'E3', delay: 27, ramp: 26, mag: 0.1 },
+    ],
+    machine: [
+      { station: 'U1', delay: 0, ramp: 28, mag: 0.3, comp: 'pres' },
+      { station: 'D5', delay: 5, ramp: 26, mag: 0.2, comp: 'air' },
+      { station: 'D1', delay: 7, ramp: 26, mag: 0.17, comp: 'air' },
+      { station: 'D2', delay: 8, ramp: 26, mag: 0.1, comp: 'air' },
+      { station: 'D3', delay: 9, ramp: 26, mag: 0.12, comp: 'air' },
+      { station: 'D4', delay: 9, ramp: 26, mag: 0.12, comp: 'air' },
+    ],
+    supportCases: 0,
+    rootCause: {
+      title: 'Clogged intake filter · Compressed Air CMP-1',
+      confidence: 0.84,
+      summary:
+        'Line pressure has sagged from 6.8 to 5.9 bar. Every pneumatic tool in assembly is running short of air: the nutrunners at the torque station reach only 86 % of target torque, and the bearing press is not seating fully. No single machine in assembly is faulty. They share a supply.',
+    },
+    suspects: [
+      { label: 'CMP-1 intake filter clogged', p: 0.84, detail: 'Filter pressure drop 18 → 61 mbar · last changed 11 weeks ago' },
+      { label: 'Regulator at Torque Station TQ-4', p: 0.09, detail: 'Would not explain the bearing press' },
+      { label: 'Nutrunner calibration', p: 0.05, detail: 'All four tools drifted together' },
+      { label: 'Fastener lot', p: 0.02, detail: 'Thread friction within spec' },
+    ],
+    evidence: [
+      { kind: 'iot', source: 'iot.utilities_telemetry', text: 'Line pressure at CMP-1 fell from 6.8 to 5.9 bar over 40 min while compressor load rose to 94 %.', stat: '−0.9 bar' },
+      { kind: 'iot', source: 'iot.machine_telemetry', text: 'Five pneumatic stations in Hall D report low air supply in the same minute. Final torque on TQ-4 is 86 % of target.', stat: '5 at once' },
+      { kind: 'vision', source: 'quality.vision.inference_events', text: 'Torque-mark witness lines misaligned on 21 % of joints at TQ-4: the bolt head stops short of its mark.', stat: '21 %' },
+      { kind: 'mes', source: 'mes.test_results', text: 'Vibration test VN-1 flags loose-fit signatures on pumps built in the last 35 min.', stat: '3.4×' },
+    ],
+    steps: [
+      { node: 'U1', cause: true, kind: 'iot', title: 'Compressed Air CMP-1', lag: '−40 min', pin: 'Line pressure 5.9 bar', what: 'A clogging intake filter. Line pressure sags from 6.8 to 5.9 bar while the compressor works harder.' },
+      { node: 'D5', kind: 'vision', title: 'Torque Station', lag: '+6 min', pin: 'Torque 86 % of target', units: 64, what: 'Pneumatic nutrunners reach 86 % of target torque. One joint in five is under-torqued.' },
+      { node: 'D1', via: 'U1', kind: 'iot', title: 'Bearing Press', lag: '+8 min', pin: 'Press force low', units: 38, what: 'Press force falls short. Bearings are not fully seated in the housing.' },
+      { node: 'E3', via: 'D5', kind: 'mes', title: 'Vibration & Noise Test', lag: '+35 min', pin: 'Loose-fit signatures', units: 18, what: 'Pumps built on low air show loose-fit vibration signatures at 3.4× the normal rate.' },
+      { node: 'CUST', kind: 'field', title: 'Customers & field', lag: 'not yet', pin: 'Nothing shipped yet', what: 'Nothing has shipped. 120 pumps built on low air are still inside the plant.' },
+    ],
+    ladder: [
+      { stage: 'At the compressor', action: 'Swap the intake filter, hold the line 20 minutes', per: 40, units: 120 },
+      { stage: 'At the torque station', action: 'Re-torque every joint made on low air', per: 310, units: 120 },
+      { stage: 'Final test', action: 'Tear down pumps that fail the vibration test', per: 2900, units: 120 },
+    ],
+    impact: { wip: 120, field: 0, exposure: 390_000, window: 'this shift' },
+    actions: [
+      { label: 'Swap the intake filter on CMP-1', detail: 'Spare in stock · 20 min', owner: 'Maintenance' },
+      { label: 'Hold TQ-4 and BP-1 until line pressure is back above 6.5 bar', detail: 'Interlock on air supply', owner: 'Assembly lead' },
+      { label: 'Re-torque 120 pumps built since 13:10', detail: 'Est. 2.1 h at the torque station', owner: 'Assembly lead' },
+      { label: 'Add a low-pressure interlock to all nutrunners', detail: 'Stops the tool below 6.3 bar', owner: 'Production engineering' },
+    ],
+    chat: {
+      q: 'Five stations in assembly are drifting at once. Are these five separate faults?',
+      a: 'No, it is one fault. All five are pneumatic, they sit in the same hall, and they started drifting within the same minute. The only thing they share is the compressed-air supply, and line pressure at CMP-1 has fallen from 6.8 to 5.9 bar as its intake filter clogs. The torque station is hit hardest because nutrunner torque depends directly on supply pressure: joints are landing at 86 % of target. Swap the filter, hold the two affected stations until pressure recovers, and re-torque the 120 pumps built since 13:10.',
+      cites: ['iot.utilities_telemetry', 'iot.machine_telemetry', 'quality.vision.inference_events', 'mes.test_results'],
     },
   },
 ];

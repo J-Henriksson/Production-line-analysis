@@ -21,7 +21,7 @@ const TRACE = 96;
 
 type Source = 'line' | 'device';
 
-export function CameraFeed({ stationId }: { stationId: string }) {
+export function CameraFeed({ stationId, compact = false }: { stationId: string; compact?: boolean }) {
   const def = STATION_BY_ID[stationId];
   const feed = FEEDS[stationId];
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -98,7 +98,7 @@ export function CameraFeed({ stationId }: { stationId: string }) {
   useEffect(() => {
     const v = videoRef.current!;
     const ctx = overlayRef.current!.getContext('2d')!;
-    const tctx = traceRef.current!.getContext('2d')!;
+    const tctx = traceRef.current?.getContext('2d') ?? null;
     const small = document.createElement('canvas');
     small.width = GW;
     small.height = GH;
@@ -220,7 +220,8 @@ export function CameraFeed({ stationId }: { stationId: string }) {
       // error trace under the picture
       trace.push(Math.min(1, (mean / 14) * gain));
       if (trace.length > TRACE) trace.shift();
-      const tc = traceRef.current!;
+      const tc = traceRef.current;
+      if (!tc || !tctx) return;
       const tw = tc.width;
       const th = tc.height;
       tctx.clearRect(0, 0, tw, th);
@@ -234,6 +235,25 @@ export function CameraFeed({ stationId }: { stationId: string }) {
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
   }, [def, meta, flip]);
+
+  if (compact) {
+    return (
+      <div className="feed-pic compact">
+        <video ref={videoRef} muted loop playsInline autoPlay className={flip ? 'flip' : ''} />
+        <canvas ref={overlayRef} width={W} height={H} />
+        <div className="feed-hud tl mono">
+          <b>{camId(def)}</b>
+          <i className="rec" />
+          <span ref={clockRef} />
+        </div>
+        <div className="feed-hud bl mono">
+          <span>conf</span>
+          <b ref={confRef} />
+        </div>
+        {problem && <div className="feed-msg">{problem}</div>}
+      </div>
+    );
+  }
 
   return (
     <div className="feed">

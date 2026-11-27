@@ -1,12 +1,19 @@
 // Live drawing layers driven by the simulation store.
+//
+// One drawing, four altitudes. What a mark means stays the same at every zoom:
+// a square frame is a machine, the dot inside it is the product it makes.
 import { memo, useMemo, type ReactNode } from 'react';
 import {
-  DOWNSTREAM, EXTERNALS, FLOWS, HALLS, HALL_BY_ID, LINKS, PORT_BY_ID, STATIONS, STATION_BY_ID,
-  flowPoints, linkPoints, polyLength, roundedPath, worldPos,
-  type HallId, type Pt, type StationDef,
+  CELL, CHAIN, DOWNSTREAM, EXTERNALS, EXT_BY_ID, FLOWS, HALLS, HALL_BY_ID, LINKS, ORG, PORT_BY_ID, SERVICES, SITE_RECT, STATIONS, STATION_BY_ID,
+  flowPoints, linkPoints, polyLength, roundedPath, serviceUsers, worldPos,
+  type ChainNode, type HallId, type Pt, type StationDef,
 } from '../data/plant';
-import { allHallSummaries, activeIncidents, nodeState, useSim, type NodeState, type StationRT } from '../sim/store';
-import { isHit, pathBetween, stepFrom, stepStates } from '../sim/ripple';
+import { FEEDS, feedUrl } from '../data/feeds';
+import {
+  activeIncidents, allHallSummaries, components, nodeState, oee, plantOEE, topDefect, useSim,
+  type MachState, type NodeState, type StationRT,
+} from '../sim/store';
+import { isHit, pathBetween, stepFrom, stepStates, type StepState } from '../sim/ripple';
 import { useUI } from '../sim/ui';
 import { camera } from './camera';
 
@@ -22,7 +29,7 @@ function outStates(st: Record<string, StationRT>) {
     out[s.id] = r.status === 'alert' ? 'alert' : r.risk ? 'risk' : 'ok';
   }
   const edges = [...FLOWS, ...LINKS];
-  for (let pass = 0; pass < 5; pass++) {
+  for (let pass = 0; pass < 6; pass++) {
     for (const e of edges) {
       if (e.rework || STATION_BY_ID[e.to]) continue;
       const a = out[e.from] ?? 'ok';
@@ -44,27 +51,86 @@ function useHoverReach() {
   return useMemo(() => (id && DOWNSTREAM[id] ? { id, set: DOWNSTREAM[id] } : null), [id]);
 }
 
+/** Go to one machine: zoom until it fills the view, and open its sheet. */
 export function selectStation(id: string) {
   const ui = useUI.getState();
   if (ui.page !== 'plant') ui.setPage('plant');
   ui.setHover(null);
   ui.select(id);
   camera.setInset(DRAWER_W);
-  const p = worldPos(id);
-  camera.focusPoint(p.x, p.y);
+  camera.fitStation(id);
 }
 
 /** A group whose inner units are screen pixels, anchored at a world point. */
-export function Scr({ x, y, className, children, onClick }: { x: number; y: number; className?: string; children: ReactNode; onClick?: (e: React.MouseEvent) => void }) {
+export function Scr({ x, y, className, children, onClick, sheet }: { x: number; y: number; className?: string; children: ReactNode; onClick?: (e: React.MouseEvent) => void; sheet?: boolean }) {
   return (
-    <g className={`scr ${className ?? ''}`} style={{ transform: `translate(${x}px, ${y}px) scale(var(--ik))` }} onClick={onClick}>
+    <g className={`scr ${className ?? ''}`} style={{ transform: `translate(${x}px, ${y}px) scale(var(${sheet ? '--mk' : '--ik'}))` }} onClick={onClick}>
       {children}
     </g>
   );
 }
 
+const pct = (v: number) => (v * 100).toFixed(0);
+
 // ---------------------------------------------------------------------------
-// Conveyors and inter-hall links
+// Beyond the fence: suppliers and customers (supply-chain altitude)
+// ---------------------------------------------------------------------------
+
+const GATE_X = -760;
+export function chainPath(n: ChainNode): Pt[] {
+  const g = EXT_BY_ID[n.side === 'in' ? 'SUP' : 'CUST'];
+  const a = { x: n.x + 16, y: n.y };
+  const b = { x: g.x - 44, y: g.y };
+  const pts = [a, { x: GATE_X, y: n.y }, { x: GATE_X, y: g.y }, b];
+  return n.side === 'in' ? pts : pts.reverse();
+}
+
+export function ChainLayer() {
+  const incidents = useSim((s) => s.incidents);
+  const st = useSim((s) => s.st);
+  const support = useSim((s) => s.support);
+  const marks = useMemo(() => {
+    const m: Record<string, StepState> = {};
+    for (const { sc, inc } of activeIncidents(incidents)) {
+      const states = stepStates(sc, inc, st, support);
+      sc.steps.forEach((step, i) => {
+        if (step.chain) m[step.chain] = states[i];
+        if (step.node === 'CUST' && (states[i] === 'breach' || states[i] === 'exposed')) for (const n of CHAIN) if (n.side === 'out') m[n.id] = m[n.id] === 'breach' ? 'breach' : states[i];
+      });
+    }
+    return m;
+  }, [incidents, st, support]);
+  const { oee: o } = plantOEE(st);
+  const qi = useSim((s) => s.plantHist[s.plantHist.length - 1]);
+  return (
+    <g className="chain-layer">
+      {CHAIN.map((n) => {
+        const s = marks[n.id];
+        const tone = s === 'cause' || s === 'breach' ? 'hit' : s === 'exposed' ? 'exp' : 'ok';
+        return (
+          <g key={n.id} className={`cn t-${tone}`}>
+            <path d={roundedPath(chainPath(n), 26)} className="cn-link" />
+            <Scr x={n.x} y={n.y}>
+              <rect x={-9} y={-9} width={18} height={18} className="cn-box" />
+              <text x={17} y={-9} className="cn-name">{n.name}</text>
+              <text x={17} y={17} className="cn-sub">{n.sub}</text>
+              {s && <text x={17} y={31} className="cn-state">{s === 'cause' ? 'cause of an open incident' : s === 'breach' ? 'complaints tied to an open incident' : 'exposed'}</text>}
+            </Scr>
+          </g>
+        );
+      })}
+      <Scr x={GATE_X} y={EXT_BY_ID.SUP.y} className="cn-cap"><text x={10} y={-10}>inbound</text></Scr>
+      <Scr x={GATE_X} y={EXT_BY_ID.CUST.y} className="cn-cap"><text x={10} y={-10}>outbound</text></Scr>
+      <Scr x={SITE_RECT.x} y={SITE_RECT.y} className="plant-cap">
+        <text y={-34} className="pc-name">{ORG.site}</text>
+        <text y={-14} className="pc-sub">quality {(qi * 100).toFixed(1)} · OEE {pct(o)} % · {HALLS.length} halls · {STATIONS.length} machines</text>
+      </Scr>
+    </g>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Conveyors, inter-hall links and utility lines
 // ---------------------------------------------------------------------------
 
 interface EdgeProps {
@@ -80,7 +146,7 @@ const Edge = memo(function Edge({ id, pts, state, big, rework, reach }: EdgeProp
   const d = roundedPath(pts, big ? 14 : 8);
   const len = polyLength(pts);
   const dur = Math.max(1.8, len / (big ? 54 : 34));
-  const n = Math.max(1, Math.round(len / (big ? 70 : 52)));
+  const n = Math.max(1, Math.round(len / (big ? 78 : 56)));
   const pid = `p-${id}`;
   const pw = big ? 8 : 5.5;
   const ph = big ? 5 : 3.6;
@@ -105,7 +171,7 @@ export function FlowsLayer() {
   const out = useOutStates();
   const hv = useHoverReach();
   return (
-    <g>
+    <g className="in-hall">
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group" data-hall={h.id}>
           {FLOWS.filter((f) => (STATION_BY_ID[f.from]?.hall ?? PORT_BY_ID[f.from]?.hall) === h.id).map((f, i) => (
@@ -128,7 +194,7 @@ export function LinksLayer() {
           <g key={l.id}>
             <Edge id={`L-${l.id}`} pts={linkPoints(l)} state={state} big rework={l.rework} reach={!!hv && !l.rework && hv.set.has(l.from)} />
             {l.labelAt && (
-              <Scr x={l.labelAt[0]} y={l.labelAt[1]} className={`link-label lod-p e-${state}`}>
+              <Scr x={l.labelAt[0]} y={l.labelAt[1]} className={`link-label lv-plant e-${state}`}>
                 <text textAnchor="middle" y={3}>{l.label}</text>
               </Scr>
             )}
@@ -139,13 +205,45 @@ export function LinksLayer() {
   );
 }
 
+/** Utility lines. Drawn dotted: they carry air and coolant, not parts. */
+export function ServiceLayer() {
+  const st = useSim((s) => s.st);
+  const hover = useUI((s) => s.hover?.id ?? null);
+  return (
+    <g className="services in-hall">
+      {SERVICES.map((sv) => {
+        const m = st[sv.from].mstatus;
+        return (
+          <g key={sv.id} className={`svc m-${m} ${hover === sv.from ? 'rc' : ''}`}>
+            <path d={roundedPath(sv.pts.map(([x, y]) => ({ x, y })), 8)} />
+            <Scr x={sv.labelAt[0]} y={sv.labelAt[1]} className="lv-plant">
+              <text textAnchor="middle" y={3}>{sv.label}</text>
+            </Scr>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
 // ---------------------------------------------------------------------------
-// Stations
+// Stations: machine frame, product dot
 // ---------------------------------------------------------------------------
 
 const R = 13;
 
-const StationNode = memo(function StationNode({ def, conf, state, forecast, selected, reach }: { def: StationDef; conf: number; state: NodeState; forecast: number | null; selected: boolean; reach: boolean }) {
+interface NodeProps {
+  def: StationDef;
+  conf: number;
+  health: number;
+  state: NodeState;
+  mach: MachState;
+  forecast: number | null;
+  selected: boolean;
+  reach: boolean;
+}
+
+const StationNode = memo(function StationNode({ def, conf, health, state, mach, forecast, selected, reach }: NodeProps) {
   const h = HALL_BY_ID[def.hall];
   const x = h.x + def.x;
   const y = h.y + def.y;
@@ -172,7 +270,8 @@ const StationNode = memo(function StationNode({ def, conf, state, forecast, sele
   }
   return (
     <g
-      className={`stn st-${state} ${selected ? 'selected' : ''} ${reach ? 'rc' : ''}`}
+      className={`stn st-${state} m-${mach} ${selected ? 'selected' : ''} ${reach ? 'rc' : ''}`}
+      data-id={def.id}
       onClick={(e) => {
         if (camera.wasDrag()) return;
         e.stopPropagation();
@@ -183,22 +282,31 @@ const StationNode = memo(function StationNode({ def, conf, state, forecast, sele
     >
       <g className="mk" style={{ transform: `translate(${x}px, ${y}px) scale(var(--ms))` }}>
         <circle r={R + 12} className="hit" />
-        {state === 'alert' && <circle r={R} className="ping" />}
-        <circle r={R} className="body" />
-        {state === 'alert' ? <path d="M-4.5 -4.5L4.5 4.5M4.5 -4.5L-4.5 4.5" className="cross" /> : <circle r={3.4} className="pip" />}
+        {(state === 'alert' || mach === 'fault') && <rect x={-R} y={-R} width={R * 2} height={R * 2} className="ping" />}
+        <rect x={-R} y={-R} width={R * 2} height={R * 2} className="mach" />
+        {def.machineOnly ? (
+          <path d="M-6 -3.5H6M-6 3.5H6" className="util-mark" />
+        ) : state === 'alert' ? (
+          <>
+            <circle r={8.6} className="prod" />
+            <path d="M-3.4 -3.4L3.4 3.4M3.4 -3.4L-3.4 3.4" className="cross" />
+          </>
+        ) : (
+          <circle r={state === 'ok' ? 4 : 5.6} className="prod" />
+        )}
         {selected && <path d={`M${-R - 9} ${-R - 2}v-7h7M${R + 9} ${-R - 2}v-7h-7M${-R - 9} ${R + 2}v7h7M${R + 9} ${R + 2}v7h-7`} className="sel" />}
       </g>
       {forecast != null && (
         <Scr x={x} y={y} className="fc-chip">
-          <rect x={11} y={8} width={46} height={16} />
-          <text x={34} y={19.5} textAnchor="middle">{forecast} min</text>
+          <rect x={13} y={10} width={46} height={16} />
+          <text x={36} y={21.5} textAnchor="middle">{forecast} min</text>
         </Scr>
       )}
-      <Scr x={x + lx} y={y + ly} className="stn-label lod-f">
+      <Scr x={x + lx} y={y + ly} className="stn-label lv-line">
         <text y={dy} textAnchor={anchor} className="n">{def.name}</text>
         <text y={dy + 13} textAnchor={anchor} className="m">
-          <tspan className="c">{conf.toFixed(3)}</tspan>
-          <tspan dx={5}>{def.code}</tspan>
+          {!def.machineOnly && <tspan className="c">{conf.toFixed(3)}</tspan>}
+          <tspan dx={def.machineOnly ? 0 : 7} className="h">{pct(health)} %</tspan>
         </text>
       </Scr>
     </g>
@@ -210,12 +318,17 @@ export function StationsLayer() {
   const selected = useUI((s) => s.selected);
   const hv = useHoverReach();
   return (
-    <g>
+    <g className="in-hall">
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group" data-hall={h.id}>
           {STATIONS.filter((s) => s.hall === h.id).map((def) => {
             const r = st[def.id];
-            return <StationNode key={def.id} def={def} conf={r.conf} state={nodeState(r)} forecast={r.forecast} selected={selected === def.id} reach={!!hv && (hv.id === def.id || hv.set.has(def.id))} />;
+            return (
+              <StationNode
+                key={def.id} def={def} conf={r.conf} health={r.health} state={nodeState(r)} mach={r.mstatus} forecast={r.forecast}
+                selected={selected === def.id} reach={!!hv && (hv.id === def.id || hv.set.has(def.id))}
+              />
+            );
           })}
         </g>
       ))}
@@ -224,28 +337,108 @@ export function StationsLayer() {
 }
 
 // ---------------------------------------------------------------------------
-// Ports: where a hall hands over to the next one (floor level only)
+// Machine altitude: above the line, what the camera sees of the product.
+// Below the line, how the machine itself is running.
+// ---------------------------------------------------------------------------
+
+export const camRect = (x: number, y: number) => ({ x: x - CELL.w / 2 + 4, y: y - CELL.h / 2 + 4, w: 85.33, h: 48 });
+
+const MachineCell = memo(function MachineCell({ def, r, defect }: { def: StationDef; r: StationRT; defect: string }) {
+  const p = worldPos(def.id);
+  const x0 = p.x - CELL.w / 2 + 2;
+  const top = p.y - CELL.h / 2 + 2;
+  const bot = p.y + 16;
+  const cr = camRect(p.x, p.y);
+  const comps = components(def, r);
+  const o = oee(def, r);
+  const state = nodeState(r);
+  const feed = FEEDS[def.id];
+  const rate = (r.defects / Math.max(1, r.inspected)) * 100;
+  const svc = SERVICES.find((s) => s.from === def.id);
+  return (
+    <g className={`mcell st-${state} m-${r.mstatus}`}>
+      <Scr sheet x={x0} y={top} className="mc-title">
+        <text y={-6}>{def.name}<tspan dx={8} className="mc-code">{def.code}</tspan></text>
+      </Scr>
+      <rect x={x0} y={top} width={CELL.w - 4} height={52} className="mc-panel" />
+      <rect x={x0} y={bot} width={CELL.w - 4} height={52} className="mc-panel" />
+      {def.machineOnly ? (
+        <Scr sheet x={x0 + 4} y={top + 2} className="mc-prod">
+          <text y={12} className="mc-l">Utility</text>
+          <text y={36} className="mc-big">{def.supplies}</text>
+          <text y={51} className="mc-cap">no product of its own</text>
+          {svc && <text y={70} className="mc-cap">{serviceUsers(svc).length} machines in Hall {svc.hall} draw on it</text>}
+        </Scr>
+      ) : (
+        <>
+          {feed && (
+            <image
+              href={feedUrl(feed.key, 'jpg')} x={feed.flip ? -cr.x - cr.w : cr.x} y={cr.y} width={cr.w} height={cr.h}
+              preserveAspectRatio="xMidYMid slice" transform={feed.flip ? 'scale(-1,1)' : undefined} className="mc-still"
+            />
+          )}
+          <rect x={cr.x} y={cr.y} width={cr.w} height={cr.h} className="mc-cam" />
+          <Scr sheet x={cr.x + cr.w + 4} y={top + 2} className="mc-prod">
+            <text y={12} className="mc-l">Product</text>
+            <text y={36} className="mc-big">{r.conf.toFixed(3)}</text>
+            <text y={51} className="mc-cap">quality confidence</text>
+            <text y={70} className="mc-cls">{state === 'alert' || state === 'warn' ? defect : def.classes[0]}</text>
+            <text y={85} className="mc-cap">{rate.toFixed(1)} % defects today</text>
+          </Scr>
+        </>
+      )}
+      <Scr sheet x={x0 + 4} y={bot + 2} className="mc-mach">
+        <text y={12} className="mc-l">Machine</text>
+        <text x={64} y={12} className="mc-h">health {pct(r.health)} %<tspan dx={10} className="mc-o">OEE {pct(o.oee)} %</tspan></text>
+      </Scr>
+      {comps.map((c, i) => (
+        <Scr sheet key={c.key} x={x0 + 4 + (i % 2) * 78} y={bot + 14 + Math.floor(i / 2) * 18} className={`mc-comp ${c.sev > 0.55 ? 'bad' : c.sev > 0.28 ? 'watch' : ''}`}>
+          <text y={9} className="cn">{c.name}</text>
+          <text y={23} className="cv">{c.value.toFixed(c.dp)} <tspan className="cu">{c.unit}</tspan></text>
+        </Scr>
+      ))}
+    </g>
+  );
+});
+
+export function MachineLayer() {
+  const level = useUI((s) => s.level);
+  const hall = useUI((s) => s.focusHall);
+  const st = useSim((s) => s.st);
+  const incidents = useSim((s) => s.incidents);
+  if (level !== 'machine' || !hall) return null;
+  return (
+    <g className="machine-layer">
+      {STATIONS.filter((s) => s.hall === hall).map((def) => (
+        <MachineCell key={def.id} def={def} r={st[def.id]} defect={topDefect(def.id, incidents)} />
+      ))}
+    </g>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Ports: where a hall hands over to the next one (line altitude only)
 // ---------------------------------------------------------------------------
 
 export function PortsLayer() {
   return (
-    <g className="lod-f">
+    <g className="lv-line">
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group ports" data-hall={h.id}>
           {h.ports.map((p) => {
             const x = h.x + p.x;
             const y = h.y + p.y;
-            const peer = p.peer === 'SUP' ? 'Suppliers' : p.peer === 'CUST' ? 'Customers' : `Hall ${p.peer} · ${HALL_BY_ID[p.peer].short}`;
+            const peer = p.peer === 'SUP' ? 'suppliers' : p.peer === 'CUST' ? 'customers' : `Hall ${p.peer} · ${HALL_BY_ID[p.peer].short}`;
             const text = p.dir === 'in' ? `from ${peer}` : `to ${peer}`;
             const side = p.side;
             const tx = side === 'l' ? -10 : side === 'r' ? 10 : 9;
-            const ty = side === 't' || side === 'b' ? 17 : -9;
+            const ty = side === 'b' ? 17 : -9;
             const anchor = side === 'l' ? 'end' : 'start';
             const onClick = (e: React.MouseEvent) => {
               e.stopPropagation();
               if (camera.wasDrag()) return;
               if (p.peer === 'CUST') useUI.getState().setSupport(true);
-              else if (p.peer === 'SUP') camera.fitPlant();
+              else if (p.peer === 'SUP') camera.fitChain();
               else camera.fitHall(p.peer);
             };
             return (
@@ -273,8 +466,8 @@ export function HallLayer() {
     <g>
       {HALLS.map((h) => {
         const s = sums[h.id];
-        const note = s.alerts > 0 ? `${s.alerts} in breach` : s.warns > 0 ? `${s.warns} degrading` : s.risks > 0 ? `${s.risks} exposed` : s.forecasts > 0 ? 'breach predicted' : '';
-        const tone = s.alerts || s.warns ? 'alert' : s.risks ? 'risk' : s.forecasts ? 'fc' : 'ok';
+        const note = s.alerts > 0 ? `${s.alerts} in breach` : s.faults > 0 ? `${s.faults} machine ${s.faults === 1 ? 'fault' : 'faults'}` : s.warns > 0 ? `${s.warns} degrading` : s.risks > 0 ? `${s.risks} exposed` : s.forecasts > 0 ? 'breach predicted' : '';
+        const tone = s.alerts || s.faults || s.warns ? 'alert' : s.risks ? 'risk' : s.forecasts ? 'fc' : 'ok';
         const go = (e: React.MouseEvent) => {
           if (camera.wasDrag()) return;
           e.stopPropagation();
@@ -284,17 +477,21 @@ export function HallLayer() {
           <g key={h.id} className={`hall-head st-${s.state} t-${tone} ${focus === h.id ? 'focus' : ''}`}>
             {s.state === 'risk' && <rect x={h.x} y={h.y} width={h.w} height={h.h} className="hall-expo" />}
             <rect x={h.x} y={h.y} width={h.w} height={h.h} className="hall-outline" />
-            <Scr x={h.x} y={h.y} className="hh-l" onClick={go}>
-              <rect x={0} y={-27} width={20} height={20} className="hh-box" />
-              <text x={10} y={-12} textAnchor="middle" className="hh-letter">{h.id}</text>
-              <text x={28} y={-12} className="hh-name hh-full">{h.name}</text>
-              <text x={28} y={-12} className="hh-name hh-short">{h.short}</text>
+            <Scr x={h.x} y={h.y} className="hh-l lv-nochain" onClick={go}>
+              <rect x={7} y={7} width={20} height={20} className="hh-box" />
+              <text x={17} y={22} textAnchor="middle" className="hh-letter">{h.id}</text>
+              <text x={35} y={22} className="hh-name hh-full">{h.name}</text>
+              <text x={35} y={22} className="hh-name hh-short">{h.short}</text>
             </Scr>
-            <Scr x={h.x + h.w} y={h.y} className="hh-r">
-              <text x={0} y={-12} textAnchor="end">
+            <Scr x={h.x + h.w} y={h.y} className="hh-r lv-nochain">
+              <text x={-9} y={22} textAnchor="end">
                 {note && <tspan className="hh-note">{note}</tspan>}
-                <tspan dx={note ? 10 : 0} className="hh-qi">{(s.qi * 100).toFixed(1)}</tspan>
+                {h.id !== 'U' && <tspan dx={note ? 10 : 0} className="hh-qi">Q {(s.qi * 100).toFixed(1)}</tspan>}
+                <tspan dx={8} className={`hh-oee ${note ? 'has-note' : ''}`}>{h.id === 'U' ? `health ${pct(s.health)}` : `OEE ${pct(s.oee)}`}</tspan>
               </text>
+            </Scr>
+            <Scr x={h.x + h.w / 2} y={h.y + h.h / 2} className="hh-chain">
+              <text textAnchor="middle" y={5}>{h.short}</text>
             </Scr>
           </g>
         );
@@ -304,7 +501,7 @@ export function HallLayer() {
 }
 
 // ---------------------------------------------------------------------------
-// Outside the fence: suppliers and customers
+// The gates in the fence
 // ---------------------------------------------------------------------------
 
 export function ExternalLayer() {
@@ -325,6 +522,7 @@ export function ExternalLayer() {
               if (camera.wasDrag()) return;
               ev.stopPropagation();
               if (isCust) useUI.getState().setSupport(true);
+              else camera.fitChain();
             }}
           >
             <g transform={`translate(${e.x},${e.y})`}>
@@ -337,8 +535,8 @@ export function ExternalLayer() {
                 )}
               </g>
             </g>
-            <Scr x={e.x} y={e.y + 44} className="ext-label">
-              <text y={18} textAnchor="middle" className="n">{e.name}</text>
+            <Scr x={e.x} y={e.y + 44} className="ext-label lv-nochain">
+              <text y={18} textAnchor="middle" className="n">{isCust ? 'Customers & field' : 'Suppliers'}</text>
               <text y={32} textAnchor="middle" className="m">{isCust ? `${support} open support cases` : e.sub}</text>
             </Scr>
           </g>
@@ -366,16 +564,23 @@ export function RippleLayer({ part }: { part: 'marks' | 'pins' }) {
         return (
           <g key={sc.id}>
             {part === 'marks' && sc.steps.map((step, i) => {
-              const from = stepFrom(sc, i);
-              if (!from) return null;
               const s = states[i];
               if (s === 'pending' || s === 'cleared') return null;
-              const d = roundedPath(pathBetween(from, step.node), 8);
               const hit = isHit(s);
+              const from = stepFrom(sc, i);
+              const paths: string[] = [];
+              if (from) paths.push(roundedPath(pathBetween(from, step.node), 8));
+              // carry the mark out through the gate to whoever is on the other side
+              if (step.chain) paths.push(roundedPath(chainPath(CHAIN.find((n) => n.id === step.chain)!), 26));
+              if (step.node === 'CUST' && hit) for (const n of CHAIN) if (n.side === 'out') paths.push(roundedPath(chainPath(n), 26));
               return (
                 <g key={i} className={hit ? 'rp-hit' : 'rp-exp'}>
-                  <path d={d} className="rp-mark" />
-                  {hit && <path d={d} className="rp-run" />}
+                  {paths.map((d, j) => (
+                    <g key={j}>
+                      <path d={d} className="rp-mark" />
+                      {hit && <path d={d} className="rp-run" />}
+                    </g>
+                  ))}
                 </g>
               );
             })}
@@ -388,10 +593,10 @@ export function RippleLayer({ part }: { part: 'marks' | 'pins' }) {
                 // outside the fence the note sits clear of the node and its caption
                 const ext = step.node === 'SUP' ? -1 : step.node === 'CUST' ? 1 : 0;
                 const up = ext ? ext < 0 : i % 2 === 0;
-                const by = ext ? (up ? -26 : 40) : up ? -40 : 22;
+                const by = ext ? (up ? -26 : 40) : up ? -42 : 24;
                 return (
                   <Scr key={`pin${i}`} x={p.x} y={p.y + ext * 44} className={`pin ${isHit(s) ? 'hit' : 'exp'}`}>
-                    {!ext && <path d={`M0 ${up ? -15 : 15}V${up ? -22 : 22}`} className="pin-stem" />}
+                    {!ext && <path d={`M0 ${up ? -17 : 17}V${up ? -24 : 24}`} className="pin-stem" />}
                     <rect x={-w / 2 - 9} y={by} width={w + 18} height={18} className="pin-box" />
                     <rect x={-w / 2 - 9} y={by} width={18} height={18} className="pin-num-bg" />
                     <text x={-w / 2} y={by + 13} textAnchor="middle" className="pin-num">{i + 1}</text>

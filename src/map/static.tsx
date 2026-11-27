@@ -1,6 +1,6 @@
 // Static (memoised) drawing layers: sheet, site, hall floors, equipment footprints.
 import { memo } from 'react';
-import { HALLS, HALL_BY_ID, ORG, SITE_RECT, STATIONS, type StationDef } from '../data/plant';
+import { CAMS, HALLS, HALL_BY_ID, ORG, SITE_RECT, STATIONS, type StationDef } from '../data/plant';
 import { camera } from './camera';
 
 export const Defs = memo(function Defs() {
@@ -22,21 +22,12 @@ export const Ground = memo(function Ground() {
     <g className="ground">
       <rect x={-3000} y={-3000} width={8500} height={7500} className="g-page" />
       <rect x={s.x} y={s.y} width={s.w} height={s.h} className="g-site" />
-      {/* service roads */}
-      <g className="g-road">
-        <rect x={150} y={495} width={2090} height={130} />
-        <rect x={772} y={40} width={96} height={1060} />
-        <rect x={1532} y={40} width={96} height={1060} />
-      </g>
-      {/* dock aprons */}
-      <rect x={152} y={232} width={46} height={106} fill="url(#hatch-apron)" />
-      <rect x={152} y={878} width={46} height={106} fill="url(#hatch-apron)" />
       <rect x={s.x} y={s.y} width={s.w} height={s.h} className="g-bound" />
 
       {/* drawing furniture */}
       <g className="scr g-title" style={{ transform: `translate(${s.x}px, ${s.y + s.h}px) scale(var(--ik))` }}>
         <text x={0} y={20} className="g-t1">{ORG.company} · {ORG.site}</text>
-        <text x={0} y={35} className="g-t2">Process plan · {HALLS.length} halls · {STATIONS.length} camera stations</text>
+        <text x={0} y={35} className="g-t2">Process plan · {HALLS.length} halls · {STATIONS.length} machines · {CAMS.length} cameras</text>
       </g>
       <g className="g-scale" transform={`translate(${s.x + s.w - 260},${s.y + s.h + 22})`}>
         <path d="M0 0H200M0 -5V5M100 -3V3M200 -5V5" />
@@ -152,6 +143,15 @@ function EquipShape({ s }: { s: StationDef }) {
           {base}
           <rect x={x + 7} y={y + 7} width={fw - 14} height={fh - 14} className="eq-line" />
           <line x1={x + 7} y1={0} x2={x + fw - 7} y2={0} className="eq-line" />
+        </>
+      );
+    case 'util':
+      return (
+        <>
+          {base}
+          <circle cx={x + fw * 0.3} cy={0} r={fh * 0.3} className="eq-line" />
+          <circle cx={x + fw * 0.7} cy={0} r={fh * 0.3} className="eq-line" />
+          <path d={`M${x + fw * 0.3} ${-fh * 0.3}V${y + 4}H${x + fw * 0.7}V${-fh * 0.3}`} className="eq-line" />
         </>
       );
     default:

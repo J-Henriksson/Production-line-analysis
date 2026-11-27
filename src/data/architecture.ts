@@ -35,22 +35,22 @@ export const LANES: { id: Lane; title: string; sub: string }[] = [
 export const NODES: ArchNode[] = [
   // --- on site
   {
-    id: 'cams', lane: 'site', row: 0, name: 'Line cameras', line: '29 fixed cameras, one per station',
+    id: 'cams', lane: 'site', row: 0, name: 'Line cameras', line: '37 fixed cameras, one per station',
     tech: 'IP cameras over RTSP, PoE, existing plant network',
     role: 'Watch every station continuously. No new sensors on the machines, no change to the line.',
-    writes: ['RTSP video, 1080p'], figure: '29 streams',
+    writes: ['RTSP video, 1080p'], figure: '37 streams',
   },
   {
     id: 'edge', lane: 'site', row: 1, name: 'Hall gateway', line: 'Cuts video into 4-second clips',
     tech: 'One small GPU box per hall (6 in total), runs offline if the link drops',
     role: 'Samples 16 frames at 4 fps, blurs faces, buffers up to 48 h and ships clips. Raw video never leaves the site unless a clip is flagged.',
-    reads: ['RTSP video'], writes: ['clip + station id + timestamp'], figure: '~435 clips / min',
+    reads: ['RTSP video'], writes: ['clip + station id + timestamp'], figure: '~555 clips / min',
   },
   {
     id: 'plc', lane: 'site', row: 2, name: 'Machines and PLCs', line: 'Vibration, temperature, torque, alarms',
     tech: 'OPC UA from existing PLCs',
     role: 'Machine telemetry that explains what the cameras see: a chatter mark next to a rising spindle vibration.',
-    writes: ['telemetry, 1 Hz'], figure: '41 machines',
+    writes: ['telemetry, 1 Hz'], figure: '40 machines',
   },
   {
     id: 'mes', lane: 'site', row: 3, name: 'MES', line: 'Test results, measurements, genealogy',
@@ -80,7 +80,7 @@ export const NODES: ArchNode[] = [
   },
   {
     id: 'probes', lane: 'ingest', row: 2, name: 'Station probes', line: 'A small head per station',
-    tech: '29 light classifiers registered in Unity Catalog, CPU serving',
+    tech: '37 light classifiers registered in Unity Catalog, CPU serving',
     role: 'Read the embedding and name what is wrong: seal_misaligned, chatter_marks, under_cure. A new defect class needs about 300 labelled clips.',
     reads: ['embedding'], writes: ['vision.inference_events'], figure: 'p50 4 ms',
   },
@@ -88,7 +88,7 @@ export const NODES: ArchNode[] = [
     id: 'stream', lane: 'ingest', row: 3, name: 'Event stream', line: 'Inference events and telemetry',
     tech: 'Streaming ingest into Delta, exactly-once',
     role: 'Lands every camera verdict and machine reading within seconds, keyed by station and time.',
-    reads: ['inference events', 'telemetry'], writes: ['bronze.inference_events', 'bronze.machine_telemetry'], figure: '~2,900 events / min',
+    reads: ['inference events', 'telemetry'], writes: ['bronze.inference_events', 'bronze.machine_telemetry'], figure: '~2,950 events / min',
   },
   {
     id: 'connect', lane: 'ingest', row: 4, name: 'Record sync', line: 'MES, ERP and CRM, changes only',

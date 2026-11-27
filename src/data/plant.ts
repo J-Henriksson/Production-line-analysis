@@ -1,6 +1,12 @@
 // ---------------------------------------------------------------------------
 // Plant model: a fictional pump manufacturer. Everything here is demo data.
 // World coordinates: 1 unit ≈ 0.1 m. Halls hold stations in local coordinates.
+//
+// The layout follows how Nordic heavy manufacturers tend to build: goods in and
+// incoming inspection, parallel machining lines per component (housings on one,
+// shafts on another), heat and surface treatment, a sub-assembly shop feeding a
+// takt-driven main line at a marriage point, end-of-line test cells with a
+// rework loop, and dispatch. Utilities sit in the middle and serve all of it.
 // ---------------------------------------------------------------------------
 
 export const ORG = {
@@ -12,14 +18,15 @@ export const ORG = {
   catalog: 'fjallstrom_prod.quality',
 };
 
-export type HallId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+export type HallId = 'A' | 'B' | 'C' | 'G' | 'U' | 'D' | 'E' | 'F';
 export type ExtId = 'SUP' | 'CUST';
 export type SceneKind = 'conveyor' | 'cnc' | 'press' | 'robot' | 'thermal' | 'paint';
 export type PartKind = 'housing' | 'box' | 'casting' | 'bearing' | 'seal' | 'impeller' | 'pump';
 export type Equip =
   | 'dock' | 'bench' | 'cnc' | 'mill' | 'robot' | 'press' | 'oven'
-  | 'booth' | 'wash' | 'test' | 'cmm' | 'pallet' | 'kiosk';
+  | 'booth' | 'wash' | 'test' | 'cmm' | 'pallet' | 'kiosk' | 'util';
 export type LabelPos = 'top' | 'bottom' | 'left' | 'right';
+export type Service = 'air' | 'coolant' | 'cooling';
 
 export interface StationDef {
   id: string;
@@ -33,10 +40,14 @@ export interface StationDef {
   y: number;
   fw: number;
   fh: number;
-  baseline: number;
+  baseline: number; // normal product-quality confidence
+  health: number; // normal machine health
   uph: number;
   classes: string[];
   label?: LabelPos;
+  /** A machine with no product of its own (compressors, coolant): health only, no camera. */
+  machineOnly?: boolean;
+  supplies?: Service;
 }
 
 export interface PortDef {
@@ -88,129 +99,174 @@ export interface ExtDef {
 
 export const HALLS: HallDef[] = [
   {
-    id: 'A', name: 'Inbound & Supplier QC', short: 'Inbound', x: 200, y: 90, w: 560, h: 390, lead: 'M. Lindqvist',
+    id: 'A', name: 'Goods In & Incoming QC', short: 'Goods in', x: 0, y: 0, w: 540, h: 520, lead: 'M. Lindqvist',
     ports: [
-      { id: 'A.in', x: 0, y: 195, side: 'l', dir: 'in', peer: 'SUP' },
-      { id: 'A.outB', x: 560, y: 140, side: 'r', dir: 'out', peer: 'B' },
-      { id: 'A.outD', x: 440, y: 390, side: 'b', dir: 'out', peer: 'D' },
+      { id: 'A.in', x: 0, y: 260, side: 'l', dir: 'in', peer: 'SUP' },
+      { id: 'A.outB', x: 540, y: 260, side: 'r', dir: 'out', peer: 'B' },
+      { id: 'A.outD', x: 440, y: 520, side: 'b', dir: 'out', peer: 'D' },
+      { id: 'A.outG', x: 500, y: 520, side: 'b', dir: 'out', peer: 'G' },
     ],
   },
   {
-    id: 'B', name: 'Machining', short: 'Machining', x: 880, y: 90, w: 640, h: 390, lead: 'A. Kovač',
+    id: 'B', name: 'Machining', short: 'Machining', x: 680, y: 0, w: 900, h: 520, lead: 'A. Kovač',
     ports: [
-      { id: 'B.in', x: 0, y: 140, side: 'l', dir: 'in', peer: 'A' },
-      { id: 'B.out', x: 640, y: 190, side: 'r', dir: 'out', peer: 'C' },
+      { id: 'B.in', x: 0, y: 260, side: 'l', dir: 'in', peer: 'A' },
+      { id: 'B.out', x: 900, y: 185, side: 'r', dir: 'out', peer: 'C' },
+      { id: 'B.outG', x: 620, y: 520, side: 'b', dir: 'out', peer: 'G' },
     ],
   },
   {
-    id: 'C', name: 'Surface Treatment', short: 'Surface', x: 1640, y: 90, w: 560, h: 390, lead: 'S. Berg',
+    id: 'C', name: 'Surface Treatment', short: 'Surface', x: 1720, y: 0, w: 560, h: 520, lead: 'S. Berg',
     ports: [
-      { id: 'C.in', x: 0, y: 190, side: 'l', dir: 'in', peer: 'B' },
-      { id: 'C.out', x: 470, y: 390, side: 'b', dir: 'out', peer: 'D' },
+      { id: 'C.in', x: 0, y: 185, side: 'l', dir: 'in', peer: 'B' },
+      { id: 'C.out', x: 560, y: 410, side: 'r', dir: 'out', peer: 'D' },
     ],
   },
   {
-    id: 'D', name: 'Assembly', short: 'Assembly', x: 1640, y: 640, w: 560, h: 420, lead: 'J. Nyström',
+    id: 'G', name: 'Motor Shop', short: 'Motors', x: 680, y: 590, w: 780, h: 300, lead: 'T. Eriksson',
     ports: [
-      { id: 'D.inC', x: 470, y: 0, side: 't', dir: 'in', peer: 'C' },
-      { id: 'D.inA', x: 330, y: 0, side: 't', dir: 'in', peer: 'A' },
-      { id: 'D.rw', x: 0, y: 110, side: 'l', dir: 'in', peer: 'E' },
-      { id: 'D.out', x: 0, y: 290, side: 'l', dir: 'out', peer: 'E' },
+      { id: 'G.in', x: 0, y: 165, side: 'l', dir: 'in', peer: 'A' },
+      { id: 'G.inB', x: 450, y: 0, side: 't', dir: 'in', peer: 'B' },
+      { id: 'G.out', x: 780, y: 165, side: 'r', dir: 'out', peer: 'D' },
+    ],
+  },
+  { id: 'U', name: 'Utilities', short: 'Utilities', x: 1600, y: 590, w: 680, h: 300, lead: 'P. Sandberg', ports: [] },
+  {
+    id: 'D', name: 'Assembly', short: 'Assembly', x: 1560, y: 990, w: 780, h: 520, lead: 'J. Nyström',
+    ports: [
+      { id: 'D.inC', x: 780, y: 175, side: 'r', dir: 'in', peer: 'C' },
+      { id: 'D.inA', x: 440, y: 0, side: 't', dir: 'in', peer: 'A' },
+      { id: 'D.inG', x: 525, y: 0, side: 't', dir: 'in', peer: 'G' },
+      { id: 'D.rw', x: 0, y: 175, side: 'l', dir: 'in', peer: 'E' },
+      { id: 'D.out', x: 0, y: 370, side: 'l', dir: 'out', peer: 'E' },
     ],
   },
   {
-    id: 'E', name: 'Test & Validation', short: 'Test', x: 880, y: 640, w: 640, h: 420, lead: 'L. Ahmadi',
+    id: 'E', name: 'Test & Validation', short: 'Test', x: 680, y: 990, w: 740, h: 520, lead: 'L. Ahmadi',
     ports: [
-      { id: 'E.in', x: 640, y: 290, side: 'r', dir: 'in', peer: 'D' },
-      { id: 'E.rw', x: 640, y: 110, side: 'r', dir: 'out', peer: 'D' },
-      { id: 'E.out', x: 0, y: 110, side: 'l', dir: 'out', peer: 'F' },
+      { id: 'E.in', x: 740, y: 370, side: 'r', dir: 'in', peer: 'D' },
+      { id: 'E.rw', x: 740, y: 175, side: 'r', dir: 'out', peer: 'D' },
+      { id: 'E.out', x: 0, y: 370, side: 'l', dir: 'out', peer: 'F' },
     ],
   },
   {
-    id: 'F', name: 'Packaging & Dispatch', short: 'Dispatch', x: 200, y: 640, w: 560, h: 420, lead: 'K. Holm',
+    id: 'F', name: 'Packaging & Dispatch', short: 'Dispatch', x: 0, y: 990, w: 540, h: 520, lead: 'K. Holm',
     ports: [
-      { id: 'F.in', x: 560, y: 110, side: 'r', dir: 'in', peer: 'E' },
-      { id: 'F.out', x: 0, y: 290, side: 'l', dir: 'out', peer: 'CUST' },
+      { id: 'F.in', x: 540, y: 370, side: 'r', dir: 'in', peer: 'E' },
+      { id: 'F.out', x: 0, y: 175, side: 'l', dir: 'out', peer: 'CUST' },
     ],
   },
 ];
 
-const S = (d: StationDef) => d;
+const S = (d: Omit<StationDef, 'health'> & { health?: number }): StationDef => ({ health: 0.965, ...d });
 
 export const STATIONS: StationDef[] = [
-  // Hall A — Inbound & Supplier QC
-  S({ id: 'A1', hall: 'A', name: 'Dock Receiving', code: 'RCV-1', kind: 'conveyor', part: 'box', equip: 'dock', x: 90, y: 195, fw: 80, fh: 130, baseline: 0.975, uph: 140, classes: ['ok', 'crushed_carton', 'label_mismatch', 'wet_packaging'] }),
-  S({ id: 'A2', hall: 'A', name: 'Castings Incoming QC', code: 'IQC-C', kind: 'conveyor', part: 'casting', equip: 'bench', x: 250, y: 90, fw: 100, fh: 56, baseline: 0.962, uph: 96, classes: ['ok', 'porosity', 'cold_shut', 'flash'], label: 'top' }),
-  S({ id: 'A3', hall: 'A', name: 'Seal & O-ring QC', code: 'IQC-S', kind: 'conveyor', part: 'seal', equip: 'bench', x: 250, y: 195, fw: 100, fh: 56, baseline: 0.971, uph: 420, classes: ['ok', 'flash_lip', 'surface_crack', 'durometer_low'] }),
-  S({ id: 'A4', hall: 'A', name: 'Bearing & Motor QC', code: 'IQC-B', kind: 'conveyor', part: 'bearing', equip: 'bench', x: 250, y: 300, fw: 100, fh: 56, baseline: 0.968, uph: 180, classes: ['ok', 'raceway_mark', 'corrosion', 'cage_damage'] }),
-  S({ id: 'A5', hall: 'A', name: 'Kitting & AGV Dispatch', code: 'KIT-1', kind: 'robot', part: 'box', equip: 'robot', x: 440, y: 195, fw: 90, fh: 110, baseline: 0.978, uph: 160, classes: ['ok', 'kit_incomplete', 'wrong_variant'], label: 'top' }),
+  // A — Goods In & Incoming QC
+  S({ id: 'A1', hall: 'A', name: 'Dock Receiving', code: 'RCV-1', kind: 'conveyor', part: 'box', equip: 'dock', x: 100, y: 260, fw: 70, fh: 116, baseline: 0.975, uph: 140, classes: ['ok', 'crushed_carton', 'label_mismatch', 'wet_packaging'] }),
+  S({ id: 'A2', hall: 'A', name: 'Castings Incoming QC', code: 'IQC-C', kind: 'conveyor', part: 'casting', equip: 'bench', x: 270, y: 110, fw: 100, fh: 56, baseline: 0.962, uph: 96, classes: ['ok', 'porosity', 'cold_shut', 'flash'] }),
+  S({ id: 'A3', hall: 'A', name: 'Seal & O-ring QC', code: 'IQC-S', kind: 'conveyor', part: 'seal', equip: 'bench', x: 270, y: 260, fw: 100, fh: 56, baseline: 0.971, uph: 420, classes: ['ok', 'flash_lip', 'surface_crack', 'durometer_low'] }),
+  S({ id: 'A4', hall: 'A', name: 'Bar Stock & Bearing QC', code: 'IQC-B', kind: 'conveyor', part: 'bearing', equip: 'bench', x: 270, y: 410, fw: 100, fh: 56, baseline: 0.968, uph: 180, classes: ['ok', 'raceway_mark', 'corrosion', 'cage_damage'] }),
+  S({ id: 'A5', hall: 'A', name: 'Kitting & AGV Dispatch', code: 'KIT-1', kind: 'robot', part: 'box', equip: 'robot', x: 440, y: 260, fw: 86, fh: 96, baseline: 0.978, uph: 160, classes: ['ok', 'kit_incomplete', 'wrong_variant'], label: 'top' }),
 
-  // Hall B — Machining
-  S({ id: 'B1', hall: 'B', name: 'CNC Lathe L1', code: 'L1', kind: 'cnc', part: 'housing', equip: 'cnc', x: 120, y: 95, fw: 96, fh: 66, baseline: 0.968, uph: 48, classes: ['ok', 'chatter_marks', 'bore_oversize', 'burr'], label: 'top' }),
-  S({ id: 'B2', hall: 'B', name: 'CNC Lathe M7', code: 'M7', kind: 'cnc', part: 'housing', equip: 'cnc', x: 120, y: 285, fw: 96, fh: 66, baseline: 0.964, uph: 48, classes: ['ok', 'chatter_marks', 'bore_oversize', 'burr'] }),
-  S({ id: 'B3', hall: 'B', name: '5-Axis Mill M3', code: 'M3', kind: 'cnc', part: 'housing', equip: 'mill', x: 290, y: 190, fw: 104, fh: 80, baseline: 0.958, uph: 92, classes: ['ok', 'tool_mark', 'flatness_dev', 'burr'] }),
-  S({ id: 'B4', hall: 'B', name: 'Deburr Robot Cell', code: 'DBR-2', kind: 'robot', part: 'housing', equip: 'robot', x: 420, y: 190, fw: 88, fh: 88, baseline: 0.972, uph: 92, classes: ['ok', 'residual_burr', 'edge_chip'] }),
-  S({ id: 'B5', hall: 'B', name: 'CMM Measurement', code: 'CMM-1', kind: 'conveyor', part: 'housing', equip: 'cmm', x: 550, y: 190, fw: 76, fh: 76, baseline: 0.97, uph: 92, classes: ['ok', 'bore_out_of_tol', 'flatness_dev'] }),
+  // B — Machining: housing line on top, shaft line below
+  S({ id: 'B1', hall: 'B', name: 'CNC Lathe L1', code: 'L1', kind: 'cnc', part: 'housing', equip: 'cnc', x: 110, y: 110, fw: 96, fh: 62, baseline: 0.968, health: 0.958, uph: 48, classes: ['ok', 'chatter_marks', 'bore_oversize', 'burr'] }),
+  S({ id: 'B2', hall: 'B', name: 'CNC Lathe M7', code: 'M7', kind: 'cnc', part: 'housing', equip: 'cnc', x: 110, y: 260, fw: 96, fh: 62, baseline: 0.964, health: 0.951, uph: 48, classes: ['ok', 'chatter_marks', 'bore_oversize', 'burr'] }),
+  S({ id: 'B3', hall: 'B', name: '5-Axis Mill M3', code: 'M3', kind: 'cnc', part: 'housing', equip: 'mill', x: 280, y: 185, fw: 104, fh: 74, baseline: 0.958, health: 0.962, uph: 92, classes: ['ok', 'tool_mark', 'flatness_dev', 'burr'], label: 'top' }),
+  S({ id: 'B4', hall: 'B', name: 'Deburr Robot Cell', code: 'DBR-2', kind: 'robot', part: 'housing', equip: 'robot', x: 450, y: 185, fw: 88, fh: 84, baseline: 0.972, uph: 92, classes: ['ok', 'residual_burr', 'edge_chip'], label: 'top' }),
+  S({ id: 'B5', hall: 'B', name: 'CMM Measurement', code: 'CMM-1', kind: 'conveyor', part: 'housing', equip: 'cmm', x: 620, y: 185, fw: 76, fh: 72, baseline: 0.97, health: 0.981, uph: 92, classes: ['ok', 'bore_out_of_tol', 'flatness_dev'], label: 'top' }),
+  S({ id: 'B6', hall: 'B', name: 'Shaft Lathe T2', code: 'T2', kind: 'cnc', part: 'housing', equip: 'cnc', x: 110, y: 410, fw: 96, fh: 62, baseline: 0.971, health: 0.966, uph: 110, classes: ['ok', 'taper_error', 'surface_rough', 'burr'] }),
+  S({ id: 'B7', hall: 'B', name: 'Induction Hardening', code: 'IH-1', kind: 'thermal', part: 'housing', equip: 'oven', x: 280, y: 410, fw: 104, fh: 56, baseline: 0.966, health: 0.957, uph: 110, classes: ['ok', 'soft_zone', 'overheat', 'quench_crack'] }),
+  S({ id: 'B8', hall: 'B', name: 'Cylindrical Grinder G4', code: 'G4', kind: 'cnc', part: 'housing', equip: 'cnc', x: 450, y: 410, fw: 96, fh: 62, baseline: 0.969, health: 0.96, uph: 110, classes: ['ok', 'grinding_burn', 'out_of_round', 'chatter_marks'] }),
+  S({ id: 'B9', hall: 'B', name: 'Rotor Balancing', code: 'BAL-1', kind: 'cnc', part: 'impeller', equip: 'test', x: 620, y: 410, fw: 86, fh: 66, baseline: 0.973, health: 0.972, uph: 110, classes: ['ok', 'residual_imbalance', 'runout'] }),
 
-  // Hall C — Surface Treatment
-  S({ id: 'C1', hall: 'C', name: 'Wash & Degrease', code: 'WSH-1', kind: 'conveyor', part: 'housing', equip: 'wash', x: 110, y: 190, fw: 96, fh: 70, baseline: 0.976, uph: 92, classes: ['ok', 'oil_residue', 'water_spots'] }),
-  S({ id: 'C2', hall: 'C', name: 'Powder Coat Booth', code: 'PCB-2', kind: 'paint', part: 'housing', equip: 'booth', x: 250, y: 190, fw: 100, fh: 84, baseline: 0.957, uph: 92, classes: ['ok', 'thin_coat', 'orange_peel', 'runs'] }),
-  S({ id: 'C3', hall: 'C', name: 'Curing Oven Z3', code: 'OVN-3', kind: 'thermal', part: 'housing', equip: 'oven', x: 405, y: 95, fw: 150, fh: 60, baseline: 0.969, uph: 92, classes: ['ok', 'under_cure', 'over_cure'], label: 'top' }),
-  S({ id: 'C4', hall: 'C', name: 'Coating Inspection', code: 'CI-1', kind: 'conveyor', part: 'housing', equip: 'bench', x: 470, y: 280, fw: 96, fh: 56, baseline: 0.966, uph: 92, classes: ['ok', 'pinholes', 'adhesion_fail', 'thin_coat'], label: 'left' }),
+  // C — Surface Treatment
+  S({ id: 'C1', hall: 'C', name: 'Wash & Degrease', code: 'WSH-1', kind: 'conveyor', part: 'housing', equip: 'wash', x: 110, y: 185, fw: 96, fh: 66, baseline: 0.976, uph: 92, classes: ['ok', 'oil_residue', 'water_spots'], label: 'top' }),
+  S({ id: 'C2', hall: 'C', name: 'Powder Coat Booth', code: 'PCB-2', kind: 'paint', part: 'housing', equip: 'booth', x: 280, y: 185, fw: 100, fh: 78, baseline: 0.957, health: 0.955, uph: 92, classes: ['ok', 'thin_coat', 'orange_peel', 'runs'], label: 'top' }),
+  S({ id: 'C3', hall: 'C', name: 'Curing Oven Z3', code: 'OVN-3', kind: 'thermal', part: 'housing', equip: 'oven', x: 450, y: 185, fw: 116, fh: 58, baseline: 0.969, health: 0.96, uph: 92, classes: ['ok', 'under_cure', 'over_cure'], label: 'top' }),
+  S({ id: 'C4', hall: 'C', name: 'Coating Inspection', code: 'CI-1', kind: 'conveyor', part: 'housing', equip: 'bench', x: 450, y: 410, fw: 96, fh: 56, baseline: 0.966, uph: 92, classes: ['ok', 'pinholes', 'adhesion_fail', 'thin_coat'] }),
 
-  // Hall D — Assembly
-  S({ id: 'D1', hall: 'D', name: 'Bearing Press', code: 'BP-1', kind: 'press', part: 'bearing', equip: 'press', x: 470, y: 110, fw: 80, fh: 64, baseline: 0.974, uph: 88, classes: ['ok', 'bearing_tilt', 'press_force_low'] }),
-  S({ id: 'D2', hall: 'D', name: 'Seal Press S3', code: 'S3', kind: 'press', part: 'seal', equip: 'press', x: 330, y: 110, fw: 80, fh: 64, baseline: 0.971, uph: 88, classes: ['ok', 'seal_misaligned', 'lip_fold', 'seal_missing'] }),
-  S({ id: 'D3', hall: 'D', name: 'Impeller Mount Robot', code: 'IMR-1', kind: 'robot', part: 'impeller', equip: 'robot', x: 190, y: 110, fw: 88, fh: 88, baseline: 0.969, uph: 88, classes: ['ok', 'impeller_offset', 'key_missing'], label: 'top' }),
-  S({ id: 'D4', hall: 'D', name: 'Motor Coupling', code: 'MC-2', kind: 'robot', part: 'pump', equip: 'robot', x: 470, y: 290, fw: 88, fh: 88, baseline: 0.972, uph: 88, classes: ['ok', 'coupling_misalign', 'shim_missing'] }),
-  S({ id: 'D5', hall: 'D', name: 'Torque Station', code: 'TQ-4', kind: 'press', part: 'housing', equip: 'press', x: 330, y: 290, fw: 80, fh: 64, baseline: 0.975, uph: 88, classes: ['ok', 'under_torque', 'cross_thread'] }),
-  S({ id: 'D6', hall: 'D', name: 'Assembly Visual QC', code: 'AVQ-1', kind: 'conveyor', part: 'pump', equip: 'bench', x: 190, y: 290, fw: 96, fh: 60, baseline: 0.967, uph: 88, classes: ['ok', 'missing_fastener', 'label_missing', 'paint_damage'] }),
+  // G — Motor Shop: the sub-assembly line that feeds the main line
+  S({ id: 'G1', hall: 'G', name: 'Stator Winding', code: 'STW-1', kind: 'robot', part: 'bearing', equip: 'robot', x: 110, y: 165, fw: 88, fh: 84, baseline: 0.967, health: 0.953, uph: 90, classes: ['ok', 'crossed_turn', 'insulation_nick', 'lead_misplaced'] }),
+  S({ id: 'G2', hall: 'G', name: 'Impregnation & Cure', code: 'IMP-2', kind: 'thermal', part: 'bearing', equip: 'oven', x: 280, y: 165, fw: 110, fh: 58, baseline: 0.972, uph: 90, classes: ['ok', 'resin_void', 'under_cure'] }),
+  S({ id: 'G3', hall: 'G', name: 'Rotor–Shaft Press', code: 'RSA-1', kind: 'press', part: 'bearing', equip: 'press', x: 450, y: 165, fw: 80, fh: 64, baseline: 0.974, uph: 90, classes: ['ok', 'rotor_offset', 'press_force_low'] }),
+  S({ id: 'G4', hall: 'G', name: 'Motor Test', code: 'MT-1', kind: 'thermal', part: 'pump', equip: 'test', x: 620, y: 165, fw: 96, fh: 68, baseline: 0.976, health: 0.975, uph: 90, classes: ['ok', 'winding_hotspot', 'insulation_fail', 'no_load_current_high'] }),
 
-  // Hall E — Test & Validation
-  S({ id: 'E1', hall: 'E', name: 'Hydrostatic Leak Test', code: 'LT-1', kind: 'thermal', part: 'pump', equip: 'test', x: 520, y: 290, fw: 100, fh: 72, baseline: 0.973, uph: 88, classes: ['ok', 'shaft_seal_leak', 'flange_leak', 'porosity_leak'] }),
-  S({ id: 'E2', hall: 'E', name: 'Performance Test Bench', code: 'PT-2', kind: 'thermal', part: 'pump', equip: 'test', x: 370, y: 290, fw: 100, fh: 72, baseline: 0.966, uph: 88, classes: ['ok', 'flow_deficit', 'motor_hotspot', 'cavitation'] }),
-  S({ id: 'E3', hall: 'E', name: 'Vibration & Noise Test', code: 'VN-1', kind: 'cnc', part: 'pump', equip: 'test', x: 220, y: 290, fw: 100, fh: 72, baseline: 0.968, uph: 88, classes: ['ok', 'imbalance', 'bearing_noise', 'resonance'] }),
-  S({ id: 'E4', hall: 'E', name: 'Final Visual Inspection', code: 'FVI-1', kind: 'conveyor', part: 'pump', equip: 'bench', x: 220, y: 110, fw: 96, fh: 60, baseline: 0.979, uph: 88, classes: ['ok', 'cosmetic_scratch', 'label_missing', 'loose_cable'], label: 'top' }),
-  S({ id: 'E5', hall: 'E', name: 'Rework Cell', code: 'RW-1', kind: 'robot', part: 'pump', equip: 'robot', x: 520, y: 110, fw: 88, fh: 80, baseline: 0.961, uph: 12, classes: ['ok', 'rework_incomplete'], label: 'top' }),
+  // U — Utilities: no product of their own, but every hall depends on them
+  S({ id: 'U1', hall: 'U', name: 'Compressed Air', code: 'CMP-1', kind: 'cnc', part: 'housing', equip: 'util', x: 110, y: 165, fw: 100, fh: 70, baseline: 0.995, health: 0.968, uph: 0, classes: ['ok'], machineOnly: true, supplies: 'air' }),
+  S({ id: 'U2', hall: 'U', name: 'Coolant Central', code: 'CLN-1', kind: 'cnc', part: 'housing', equip: 'util', x: 280, y: 165, fw: 100, fh: 70, baseline: 0.995, health: 0.961, uph: 0, classes: ['ok'], machineOnly: true, supplies: 'coolant' }),
+  S({ id: 'U3', hall: 'U', name: 'Process Cooling', code: 'CHL-1', kind: 'cnc', part: 'housing', equip: 'util', x: 450, y: 165, fw: 100, fh: 70, baseline: 0.995, health: 0.972, uph: 0, classes: ['ok'], machineOnly: true, supplies: 'cooling' }),
 
-  // Hall F — Packaging & Dispatch
-  S({ id: 'F1', hall: 'F', name: 'Label & Serialize', code: 'LBL-1', kind: 'conveyor', part: 'box', equip: 'kiosk', x: 430, y: 110, fw: 80, fh: 56, baseline: 0.982, uph: 86, classes: ['ok', 'label_unreadable', 'serial_mismatch'] }),
-  S({ id: 'F2', hall: 'F', name: 'Packing Cell', code: 'PK-2', kind: 'robot', part: 'box', equip: 'robot', x: 280, y: 110, fw: 88, fh: 80, baseline: 0.977, uph: 86, classes: ['ok', 'carton_damage', 'missing_manual'], label: 'top' }),
-  S({ id: 'F3', hall: 'F', name: 'Palletizer', code: 'PAL-1', kind: 'robot', part: 'box', equip: 'pallet', x: 280, y: 290, fw: 92, fh: 92, baseline: 0.98, uph: 86, classes: ['ok', 'stack_lean', 'wrap_tear'] }),
-  S({ id: 'F4', hall: 'F', name: 'Outbound Dock', code: 'DOCK-2', kind: 'conveyor', part: 'box', equip: 'dock', x: 110, y: 290, fw: 80, fh: 120, baseline: 0.981, uph: 86, classes: ['ok', 'wrong_truck', 'pallet_damage'] }),
+  // D — Assembly: the takt line. Motors join at the coupling station.
+  S({ id: 'D1', hall: 'D', name: 'Bearing Press', code: 'BP-1', kind: 'press', part: 'bearing', equip: 'press', x: 610, y: 175, fw: 80, fh: 64, baseline: 0.974, uph: 88, classes: ['ok', 'bearing_tilt', 'press_force_low'], label: 'top' }),
+  S({ id: 'D2', hall: 'D', name: 'Seal Press S3', code: 'S3', kind: 'press', part: 'seal', equip: 'press', x: 440, y: 175, fw: 80, fh: 64, baseline: 0.971, health: 0.972, uph: 88, classes: ['ok', 'seal_misaligned', 'lip_fold', 'seal_missing'], label: 'top' }),
+  S({ id: 'D3', hall: 'D', name: 'Impeller Mount Robot', code: 'IMR-1', kind: 'robot', part: 'impeller', equip: 'robot', x: 270, y: 175, fw: 88, fh: 84, baseline: 0.969, uph: 88, classes: ['ok', 'impeller_offset', 'key_missing'], label: 'top' }),
+  S({ id: 'D4', hall: 'D', name: 'Motor Coupling', code: 'MC-2', kind: 'robot', part: 'pump', equip: 'robot', x: 610, y: 370, fw: 88, fh: 84, baseline: 0.972, uph: 88, classes: ['ok', 'coupling_misalign', 'shim_missing'] }),
+  S({ id: 'D5', hall: 'D', name: 'Torque Station', code: 'TQ-4', kind: 'press', part: 'housing', equip: 'press', x: 440, y: 370, fw: 80, fh: 64, baseline: 0.975, uph: 88, classes: ['ok', 'under_torque', 'cross_thread'] }),
+  S({ id: 'D6', hall: 'D', name: 'Assembly Visual QC', code: 'AVQ-1', kind: 'conveyor', part: 'pump', equip: 'bench', x: 270, y: 370, fw: 96, fh: 58, baseline: 0.967, uph: 88, classes: ['ok', 'missing_fastener', 'label_missing', 'paint_damage'] }),
+
+  // E — Test & Validation: end-of-line cells and the rework loop
+  S({ id: 'E1', hall: 'E', name: 'Hydrostatic Leak Test', code: 'LT-1', kind: 'thermal', part: 'pump', equip: 'test', x: 620, y: 370, fw: 100, fh: 70, baseline: 0.973, uph: 88, classes: ['ok', 'shaft_seal_leak', 'flange_leak', 'porosity_leak'] }),
+  S({ id: 'E2', hall: 'E', name: 'Performance Test Bench', code: 'PT-2', kind: 'thermal', part: 'pump', equip: 'test', x: 450, y: 370, fw: 100, fh: 70, baseline: 0.966, uph: 88, classes: ['ok', 'flow_deficit', 'motor_hotspot', 'cavitation'] }),
+  S({ id: 'E3', hall: 'E', name: 'Vibration & Noise Test', code: 'VN-1', kind: 'cnc', part: 'pump', equip: 'test', x: 280, y: 370, fw: 100, fh: 70, baseline: 0.968, uph: 88, classes: ['ok', 'imbalance', 'bearing_noise', 'resonance'] }),
+  S({ id: 'E4', hall: 'E', name: 'Final Visual Inspection', code: 'FVI-1', kind: 'conveyor', part: 'pump', equip: 'bench', x: 110, y: 370, fw: 92, fh: 58, baseline: 0.979, uph: 88, classes: ['ok', 'cosmetic_scratch', 'label_missing', 'loose_cable'] }),
+  S({ id: 'E5', hall: 'E', name: 'Rework Cell', code: 'RW-1', kind: 'robot', part: 'pump', equip: 'robot', x: 620, y: 175, fw: 88, fh: 80, baseline: 0.961, uph: 12, classes: ['ok', 'rework_incomplete'], label: 'top' }),
+
+  // F — Packaging & Dispatch
+  S({ id: 'F1', hall: 'F', name: 'Label & Serialize', code: 'LBL-1', kind: 'conveyor', part: 'box', equip: 'kiosk', x: 440, y: 370, fw: 80, fh: 56, baseline: 0.982, uph: 86, classes: ['ok', 'label_unreadable', 'serial_mismatch'] }),
+  S({ id: 'F2', hall: 'F', name: 'Packing Cell', code: 'PK-2', kind: 'robot', part: 'box', equip: 'robot', x: 270, y: 370, fw: 88, fh: 80, baseline: 0.977, uph: 86, classes: ['ok', 'carton_damage', 'missing_manual'] }),
+  S({ id: 'F3', hall: 'F', name: 'Palletizer', code: 'PAL-1', kind: 'robot', part: 'box', equip: 'pallet', x: 270, y: 175, fw: 90, fh: 88, baseline: 0.98, uph: 86, classes: ['ok', 'stack_lean', 'wrap_tear'], label: 'top' }),
+  S({ id: 'F4', hall: 'F', name: 'Outbound Dock', code: 'DOCK-2', kind: 'conveyor', part: 'box', equip: 'dock', x: 100, y: 175, fw: 70, fh: 116, baseline: 0.981, uph: 86, classes: ['ok', 'wrong_truck', 'pallet_damage'], label: 'top' }),
 ];
+
+/** Stations that watch a product with a camera (everything except utilities). */
+export const CAMS = STATIONS.filter((s) => !s.machineOnly);
 
 export const FLOWS: FlowDef[] = [
   // A
   { from: 'A.in', to: 'A1' },
-  { from: 'A1', to: 'A2', mode: 'hvh', mid: 170 },
+  { from: 'A1', to: 'A2', mode: 'hvh', mid: 185 },
   { from: 'A1', to: 'A3' },
-  { from: 'A1', to: 'A4', mode: 'hvh', mid: 170 },
-  { from: 'A2', to: 'A5', mode: 'hvh', mid: 345 },
+  { from: 'A1', to: 'A4', mode: 'hvh', mid: 185 },
+  { from: 'A2', to: 'A5', mode: 'hvh', mid: 355 },
   { from: 'A3', to: 'A5' },
-  { from: 'A4', to: 'A5', mode: 'hvh', mid: 345 },
-  { from: 'A5', to: 'A.outB', mode: 'hvh', mid: 510 },
-  { from: 'A5', to: 'A.outD', mode: 'vh' },
-  // B
+  { from: 'A4', to: 'A5', mode: 'hvh', mid: 355 },
+  { from: 'A5', to: 'A.outB' },
+  { from: 'A5', to: 'A.outD' },
+  { from: 'A5', to: 'A.outG', mode: 'hv' },
+  // B — housing line
   { from: 'B.in', to: 'B1', mode: 'hvh', mid: 46 },
-  { from: 'B.in', to: 'B2', mode: 'hvh', mid: 46 },
-  { from: 'B1', to: 'B3', mode: 'hvh', mid: 205 },
-  { from: 'B2', to: 'B3', mode: 'hvh', mid: 205 },
+  { from: 'B.in', to: 'B2' },
+  { from: 'B1', to: 'B3', mode: 'hvh', mid: 195 },
+  { from: 'B2', to: 'B3', mode: 'hvh', mid: 195 },
   { from: 'B3', to: 'B4' },
   { from: 'B4', to: 'B5' },
   { from: 'B5', to: 'B.out' },
+  // B — shaft line
+  { from: 'B.in', to: 'B6', mode: 'hvh', mid: 46 },
+  { from: 'B6', to: 'B7' },
+  { from: 'B7', to: 'B8' },
+  { from: 'B8', to: 'B9' },
+  { from: 'B9', to: 'B.outG' },
   // C
   { from: 'C.in', to: 'C1' },
   { from: 'C1', to: 'C2' },
-  { from: 'C2', to: 'C3', mode: 'hvh', mid: 315 },
-  { from: 'C3', to: 'C4', mode: 'vhv', mid: 190 },
-  { from: 'C4', to: 'C.out', mode: 'vh' },
+  { from: 'C2', to: 'C3' },
+  { from: 'C3', to: 'C4' },
+  { from: 'C4', to: 'C.out' },
+  // G
+  { from: 'G.in', to: 'G1' },
+  { from: 'G1', to: 'G2' },
+  { from: 'G2', to: 'G3' },
+  { from: 'G.inB', to: 'G3' },
+  { from: 'G3', to: 'G4' },
+  { from: 'G4', to: 'G.out' },
   // D
-  { from: 'D.inC', to: 'D1', mode: 'vh' },
-  { from: 'D.inA', to: 'D2', mode: 'vh' },
+  { from: 'D.inC', to: 'D1' },
+  { from: 'D.inA', to: 'D2' },
   { from: 'D1', to: 'D2' },
   { from: 'D2', to: 'D3' },
-  { from: 'D3', to: 'D4', mode: 'vhv', mid: 200 },
+  { from: 'D3', to: 'D4', mode: 'vhv', mid: 272 },
+  { from: 'D.inG', to: 'D4', mode: 'vhv', mid: 272 },
   { from: 'D4', to: 'D5' },
   { from: 'D5', to: 'D6' },
   { from: 'D6', to: 'D.out' },
@@ -219,34 +275,107 @@ export const FLOWS: FlowDef[] = [
   { from: 'E.in', to: 'E1' },
   { from: 'E1', to: 'E2' },
   { from: 'E2', to: 'E3' },
-  { from: 'E3', to: 'E4', mode: 'vh' },
+  { from: 'E3', to: 'E4' },
   { from: 'E4', to: 'E.out' },
-  { from: 'E1', to: 'E5', mode: 'vh', rework: true },
+  { from: 'E1', to: 'E5', rework: true },
   { from: 'E5', to: 'E.rw', rework: true },
   // F
   { from: 'F.in', to: 'F1' },
   { from: 'F1', to: 'F2' },
-  { from: 'F2', to: 'F3', mode: 'vh' },
+  { from: 'F2', to: 'F3' },
   { from: 'F3', to: 'F4' },
   { from: 'F4', to: 'F.out' },
 ];
 
 export const EXTERNALS: ExtDef[] = [
-  { id: 'SUP', name: 'Suppliers', sub: '38 active lots · 14 suppliers', x: 70, y: 285 },
-  { id: 'CUST', name: 'Customers & Field', sub: '12,480 pumps in service', x: 70, y: 930 },
+  { id: 'SUP', name: 'Inbound gate', sub: '38 active lots · 14 suppliers', x: -170, y: 260 },
+  { id: 'CUST', name: 'Outbound gate', sub: '12,480 pumps in service', x: -170, y: 1165 },
 ];
 
 export const LINKS: LinkDef[] = [
-  { id: 'SUP-A', from: 'SUP', to: 'A.in', pts: [[116, 285], [200, 285]], label: 'Supplier lots' },
-  { id: 'A-B', from: 'A.outB', to: 'B.in', pts: [[760, 230], [880, 230]], label: 'Castings', labelAt: [820, 212] },
-  { id: 'B-C', from: 'B.out', to: 'C.in', pts: [[1520, 280], [1640, 280]], label: 'Housings', labelAt: [1580, 262] },
-  { id: 'C-D', from: 'C.out', to: 'D.inC', pts: [[2110, 480], [2110, 640]], label: 'Coated', labelAt: [2160, 548] },
-  { id: 'A-D', from: 'A.outD', to: 'D.inA', pts: [[640, 480], [640, 560], [1970, 560], [1970, 640]], label: 'Seals · bearings · motors  (AGV lane)', labelAt: [1200, 545] },
-  { id: 'D-E', from: 'D.out', to: 'E.in', pts: [[1640, 930], [1520, 930]], label: 'Assembled', labelAt: [1580, 912] },
-  { id: 'E-D', from: 'E.rw', to: 'D.rw', pts: [[1520, 750], [1640, 750]], label: 'Rework', rework: true, labelAt: [1580, 732] },
-  { id: 'E-F', from: 'E.out', to: 'F.in', pts: [[880, 750], [760, 750]], label: 'Released', labelAt: [820, 732] },
-  { id: 'F-CUST', from: 'F.out', to: 'CUST', pts: [[200, 930], [116, 930]], label: 'Shipments' },
+  { id: 'SUP-A', from: 'SUP', to: 'A.in', pts: [[-126, 260], [0, 260]], label: 'Supplier lots' },
+  { id: 'A-B', from: 'A.outB', to: 'B.in', pts: [[540, 260], [680, 260]], label: 'Castings · bar' },
+  { id: 'B-C', from: 'B.out', to: 'C.in', pts: [[1580, 185], [1720, 185]], label: 'Housings' },
+  { id: 'C-D', from: 'C.out', to: 'D.inC', pts: [[2280, 410], [2400, 410], [2400, 1165], [2340, 1165]], label: 'Coated housings' },
+  { id: 'A-G', from: 'A.outG', to: 'G.in', pts: [[500, 520], [500, 755], [680, 755]], label: 'Wire', labelAt: [590, 741] },
+  { id: 'B-G', from: 'B.outG', to: 'G.inB', pts: [[1300, 520], [1300, 555], [1130, 555], [1130, 590]], label: 'Shafts', labelAt: [1215, 541] },
+  { id: 'G-D', from: 'G.out', to: 'D.inG', pts: [[1460, 755], [1530, 755], [1530, 925], [2085, 925], [2085, 990]], label: 'Motors', labelAt: [1900, 911] },
+  { id: 'A-D', from: 'A.outD', to: 'D.inA', pts: [[440, 520], [440, 965], [2000, 965], [2000, 990]], label: 'Seals · bearings · impellers by AGV', labelAt: [1060, 951] },
+  { id: 'D-E', from: 'D.out', to: 'E.in', pts: [[1560, 1360], [1420, 1360]], label: 'Assembled' },
+  { id: 'E-D', from: 'E.rw', to: 'D.rw', pts: [[1420, 1165], [1560, 1165]], label: 'Rework', rework: true, labelAt: [1490, 1151] },
+  { id: 'E-F', from: 'E.out', to: 'F.in', pts: [[680, 1360], [540, 1360]], label: 'Released' },
+  { id: 'F-CUST', from: 'F.out', to: 'CUST', pts: [[0, 1165], [-126, 1165]], label: 'Shipments' },
 ];
+
+/** Utility lines: not material flow, but a fault here reaches every machine that draws on it. */
+export interface ServiceDef {
+  id: Service;
+  from: string; // utility station
+  hall: HallId; // the hall it serves
+  uses: Equip[]; // which machines in that hall depend on it
+  pts: [number, number][];
+  label: string;
+  labelAt: [number, number];
+}
+
+export const SERVICES: ServiceDef[] = [
+  { id: 'air', from: 'U1', hall: 'D', uses: ['press', 'robot'], pts: [[1710, 890], [1710, 990]], label: 'air 6.8 bar', labelAt: [1760, 906] },
+  { id: 'coolant', from: 'U2', hall: 'B', uses: ['cnc', 'mill'], pts: [[1880, 590], [1880, 555], [1500, 555], [1500, 520]], label: 'coolant', labelAt: [1690, 541] },
+  { id: 'cooling', from: 'U3', hall: 'C', uses: ['oven', 'booth'], pts: [[2050, 590], [2050, 520]], label: 'cooling water', labelAt: [2112, 556] },
+];
+
+/** The world beyond the fence, seen when zoomed all the way out. */
+export interface ChainNode {
+  id: string;
+  side: 'in' | 'out';
+  name: string;
+  sub: string;
+  x: number;
+  y: number;
+}
+
+export const CHAIN: ChainNode[] = [
+  { id: 'S1', side: 'in', name: 'Foundry', sub: 'housing and impeller castings', x: -1500, y: -200 },
+  { id: 'S2', side: 'in', name: 'Steel service centre', sub: 'bar stock for shafts', x: -1500, y: 10 },
+  { id: 'S3', side: 'in', name: 'Seal supplier SUP-114', sub: 'EPDM shaft seals, O-rings', x: -1500, y: 220 },
+  { id: 'S4', side: 'in', name: 'Bearing supplier', sub: 'deep-groove bearings', x: -1500, y: 430 },
+  { id: 'S5', side: 'in', name: 'Electrical supplier', sub: 'copper wire, laminations, drives', x: -1500, y: 640 },
+  { id: 'K1', side: 'out', name: 'Water utilities', sub: 'Nordics · 5,140 pumps in service', x: -1500, y: 900 },
+  { id: 'K2', side: 'out', name: 'District heating', sub: 'Sweden, Norway · 3,260 pumps', x: -1500, y: 1110 },
+  { id: 'K3', side: 'out', name: 'Process industry', sub: 'Germany, Finland · 2,870 pumps', x: -1500, y: 1320 },
+  { id: 'K4', side: 'out', name: 'Service partners', sub: 'spares and field repair · 1,210 pumps', x: -1500, y: 1530 },
+];
+
+/** What each kind of machine reports about itself. `nom` is healthy, `bad` is failed. */
+export interface CompDef {
+  key: string;
+  name: string;
+  unit: string;
+  nom: number;
+  bad: number;
+  dp: number;
+}
+const comp = (key: string, name: string, unit: string, nom: number, bad: number, dp = 1): CompDef => ({ key, name, unit, nom, bad, dp });
+const BELT = [comp('drive', 'Belt drive current', 'A', 2.4, 4.9), comp('cam', 'Camera focus', '%', 97, 61, 0), comp('light', 'Lighting', 'lux', 1180, 640, 0), comp('enc', 'Encoder jitter', 'ms', 0.4, 3.8)];
+const ROBOT = [comp('joint', 'Joint 3 torque', '%', 46, 92, 0), comp('grip', 'Gripper vacuum', 'kPa', -82, -44, 0), comp('air', 'Air supply', 'bar', 6.8, 5.6), comp('rep', 'Repeatability', 'mm', 0.03, 0.42, 2)];
+const SPINDLE = [comp('spindle', 'Spindle vibration', 'mm/s', 1.8, 6.6), comp('tool', 'Tool life left', '%', 68, 5, 0), comp('coolant', 'Coolant flow', 'l/min', 22, 9, 0), comp('axis', 'Axis load', '%', 41, 88, 0)];
+const TESTER = [comp('pres', 'Test pressure', 'bar', 6.0, 4.7), comp('flow', 'Flow meter drift', '%', 0.3, 4.2), comp('cal', 'Days since calibration', 'd', 12, 96, 0), comp('temp', 'Fluid temperature', '°C', 21, 34, 0)];
+export const COMPONENTS: Record<Equip, CompDef[]> = {
+  dock: BELT,
+  bench: BELT,
+  kiosk: BELT,
+  cnc: SPINDLE,
+  mill: SPINDLE,
+  robot: ROBOT,
+  pallet: ROBOT,
+  press: [comp('force', 'Press force', 'kN', 3.2, 2.1, 2), comp('air', 'Air supply', 'bar', 6.8, 5.6), comp('ram', 'Ram position error', 'mm', 0.02, 0.36, 2), comp('cycle', 'Cycle time', 's', 40.9, 52.0)],
+  oven: [comp('tc', 'Zone 3 thermocouple', '°C', 200, 214, 0), comp('duty', 'Heater duty', '%', 62, 38, 0), comp('fan', 'Exhaust fan', 'rpm', 1440, 1010, 0), comp('speed', 'Conveyor speed', 'm/min', 1.6, 1.1)],
+  booth: [comp('gun', 'Gun current', 'µA', 58, 22, 0), comp('feed', 'Powder feed', 'g/min', 180, 96, 0), comp('air', 'Air supply', 'bar', 6.8, 5.6), comp('filter', 'Filter pressure drop', 'Pa', 210, 640, 0)],
+  wash: [comp('bath', 'Bath temperature', '°C', 62, 44, 0), comp('conc', 'Detergent', '%', 3.1, 1.2), comp('pump', 'Pump pressure', 'bar', 4.2, 2.6), comp('filter', 'Filter pressure drop', 'Pa', 180, 590, 0)],
+  test: TESTER,
+  cmm: [comp('probe', 'Probe repeatability', 'µm', 1.2, 6.8), comp('temp', 'Room temperature', '°C', 20.1, 23.4), comp('cal', 'Days since calibration', 'd', 9, 80, 0), comp('air', 'Air bearing supply', 'bar', 5.5, 4.4)],
+  util: [comp('pres', 'Line pressure', 'bar', 6.8, 5.7), comp('temp', 'Discharge temperature', '°C', 78, 106, 0), comp('load', 'Load', '%', 64, 97, 0), comp('filter', 'Intake filter drop', 'mbar', 18, 74, 0)],
+};
 
 // ---------------------------------------------------------------------------
 // Lookups & geometry helpers
@@ -258,8 +387,10 @@ export const EXT_BY_ID = Object.fromEntries(EXTERNALS.map((e) => [e.id, e])) as 
 export const PORT_BY_ID: Record<string, PortDef & { hall: HallId }> = {};
 for (const h of HALLS) for (const p of h.ports) PORT_BY_ID[p.id] = { ...p, hall: h.id };
 
-export const PLANT_RECT = { x: -40, y: 20, w: 2290, h: 1090 };
-export const SITE_RECT = { x: 150, y: 40, w: 2090, h: 1060 };
+export const SITE_RECT = { x: -70, y: -50, w: 2540, h: 1610 };
+export const PLANT_RECT = { x: -320, y: -80, w: 2840, h: 1700 };
+export const CHAIN_RECT = { x: -1960, y: -330, w: 4480, h: 2010 };
+export const CELL = { w: 160, h: 140 }; // room each machine has to itself when zoomed right in
 
 export type Pt = { x: number; y: number };
 
@@ -318,7 +449,9 @@ export function orthoPoints(a: Pt, b: Pt, mode: PathMode = 'auto', mid?: number)
   return [a, b];
 }
 
-export function roundedPath(pts: Pt[], r = 10): string {
+export function roundedPath(input: Pt[], r = 10): string {
+  // drop repeated points: a zero-length segment has no direction to round into
+  const pts = input.filter((p, i) => i === 0 || Math.hypot(p.x - input[i - 1].x, p.y - input[i - 1].y) > 0.01);
   if (pts.length < 2) return '';
   let d = `M${pts[0].x},${pts[0].y}`;
   for (let i = 1; i < pts.length - 1; i++) {
@@ -391,6 +524,17 @@ for (const s of STATIONS) {
   DOWNSTREAM[s.id] = walk(s.id, adj);
   UPSTREAM[s.id] = walk(s.id, radj);
 }
+
+for (const sv of SERVICES) {
+  const users = STATIONS.filter((s) => s.hall === sv.hall && sv.uses.includes(s.equip));
+  for (const u of users) {
+    DOWNSTREAM[sv.from].add(u.id);
+    for (const n of DOWNSTREAM[u.id]) DOWNSTREAM[sv.from].add(n);
+    UPSTREAM[u.id].add(sv.from);
+  }
+}
+
+export const serviceUsers = (sv: ServiceDef) => STATIONS.filter((s) => s.hall === sv.hall && sv.uses.includes(s.equip));
 
 export function directNeighbors(id: string) {
   const resolve = (ids: string[], g: Record<string, string[]>): string[] => {

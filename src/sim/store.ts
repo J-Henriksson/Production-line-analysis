@@ -1,12 +1,16 @@
 import { create } from 'zustand';
 import {
-  DOWNSTREAM, HALLS, STATIONS, STATION_BY_ID, stationsOf,
-  type HallId, type StationDef,
+  CAMS, COMPONENTS, DOWNSTREAM, HALLS, STATIONS, STATION_BY_ID, stationsOf,
+  type CompDef, type HallId, type StationDef,
 } from '../data/plant';
 import { SCENARIOS, SCENARIO_BY_ID, type Scenario } from '../data/scenarios';
 
 export type Status = 'ok' | 'warn' | 'alert';
 export type NodeState = Status | 'risk';
+export type MachState = 'ok' | 'warn' | 'fault';
+/** Machine health below these raises a warning, then a fault. Fixed: wear is not a matter of taste. */
+export const M_WARN = 0.86;
+export const M_FAULT = 0.74;
 
 export const TICK = 0.5; // seconds per sim tick
 export const HIST = 240; // samples kept (2 min)
@@ -25,6 +29,13 @@ export interface StationRT {
   inspected: number;
   effect: number;
   hitAt: number | null; // sim time the flaw first measurably landed here
+  // the machine itself
+  health: number;
+  hNoise: number;
+  hHist: number[];
+  meff: number; // how far below normal the machine is running
+  mcomp: string | null; // the component responsible
+  mstatus: MachState;
 }
 
 export interface IncidentRT {
@@ -100,9 +111,13 @@ function initStations(): Record<string, StationRT> {
   for (const s of STATIONS) {
     const hist: number[] = [];
     let n = 0;
+    const hHist: number[] = [];
+    let hn = 0;
     for (let i = 0; i < HIST; i++) {
       n = n * 0.86 + randn() * 0.0065;
-      hist.push(clamp(s.baseline + n, 0.3, 0.996));
+      hist.push(s.machineOnly ? s.baseline : clamp(s.baseline + n, 0.3, 0.996));
+      hn = hn * 0.93 + randn() * 0.0028;
+      hHist.push(clamp(s.health + hn, 0.3, 0.995));
     }
     out[s.id] = {
       conf: hist[hist.length - 1],
@@ -116,6 +131,12 @@ function initStations(): Record<string, StationRT> {
       inspected: Math.round(s.uph * 6.3),
       effect: 0,
       hitAt: null,
+      health: hHist[hHist.length - 1],
+      hNoise: hn,
+      hHist,
+      meff: 0,
+      mcomp: null,
+      mstatus: 'ok',
     };
   }
   return out;
@@ -125,21 +146,27 @@ function initPlantHist(st: Record<string, StationRT>) {
   const h: number[] = [];
   for (let i = 0; i < HIST; i++) {
     let sum = 0;
-    for (const s of STATIONS) sum += st[s.id].hist[i];
-    h.push(sum / STATIONS.length);
+    for (const s of CAMS) sum += st[s.id].hist[i];
+    h.push(sum / CAMS.length);
   }
   return h;
 }
 
-function effectFor(sc: Scenario, inc: IncidentRT, station: string, t: number) {
+function effectFor(sc: Scenario, inc: IncidentRT, station: string, t: number, list = sc.effects) {
   let e = 0;
-  for (const ef of sc.effects) {
+  for (const ef of list) {
     if (ef.station !== station) continue;
     const on = smooth(inc.start + ef.delay, inc.start + ef.delay + ef.ramp, t);
     const off = inc.resolvedAt == null ? 1 : 1 - smooth(inc.resolvedAt + ef.delay * 0.15, inc.resolvedAt + 7 + ef.delay * 0.25, t);
     e += ef.mag * on * off;
   }
   return e;
+}
+
+function nextMach(prev: MachState, h: number): MachState {
+  if (h < M_FAULT || (prev === 'fault' && h < M_FAULT + 0.015)) return 'fault';
+  if (h < M_WARN || (prev === 'warn' && h < M_WARN + 0.012)) return 'warn';
+  return 'ok';
 }
 
 function nextStatus(prev: Status, c: number, thr: number): Status {
@@ -219,11 +246,18 @@ export const useSim = create<SimState>((set, get) => ({
     // Effects from incidents
     const effects: Record<string, number> = {};
     const targets: Record<string, number> = {};
+    const meffects: Record<string, number> = {};
+    const mcomps: Record<string, string> = {};
     for (const inc of Object.values(s.incidents)) {
       const sc = SCENARIO_BY_ID[inc.id];
       for (const ef of sc.effects) {
         effects[ef.station] = (effects[ef.station] ?? 0) + effectFor(sc, inc, ef.station, t);
         if (inc.resolvedAt == null) targets[ef.station] = (targets[ef.station] ?? 0) + ef.mag;
+      }
+      for (const ef of sc.machine) {
+        const v = effectFor(sc, inc, ef.station, t, sc.machine);
+        meffects[ef.station] = (meffects[ef.station] ?? 0) + v;
+        if (ef.comp && v > 0.01) mcomps[ef.station] = ef.comp;
       }
     }
 
@@ -231,9 +265,16 @@ export const useSim = create<SimState>((set, get) => ({
     for (const def of STATIONS) {
       const prev = s.st[def.id];
       const noise = prev.noise * 0.86 + randn() * 0.0065;
-      const eff = effects[def.id] ?? 0;
+      const eff = def.machineOnly ? 0 : effects[def.id] ?? 0;
       const jitter = eff > 0.04 ? randn() * 0.012 * Math.min(1, eff * 5) : 0;
-      const conf = clamp(def.baseline - eff + noise + jitter, 0.3, 0.996);
+      const conf = def.machineOnly ? def.baseline : clamp(def.baseline - eff + noise + jitter, 0.3, 0.996);
+      // machine health runs on its own clock: slower noise, its own causes
+      const meff = meffects[def.id] ?? 0;
+      const hNoise = prev.hNoise * 0.93 + randn() * 0.0028;
+      const health = clamp(def.health - meff + hNoise + (meff > 0.04 ? randn() * 0.006 : 0), 0.3, 0.995);
+      const hHist = prev.hHist.length >= HIST ? prev.hHist.slice(1) : prev.hHist.slice();
+      hHist.push(health);
+      const mstatus = nextMach(prev.mstatus, health);
       const hist = prev.hist.length >= HIST ? prev.hist.slice(1) : prev.hist.slice();
       hist.push(conf);
       const status = nextStatus(prev.status, conf, thr);
@@ -254,9 +295,9 @@ export const useSim = create<SimState>((set, get) => ({
       const inspectedInc = (def.uph / 3600) * TICK * TIME_SCALE * 0.4;
       const defects = prev.defects + (Math.random() < pDef * inspectedInc ? 1 : 0);
 
-      const hitAt = eff > 0.015 ? prev.hitAt ?? t : eff < 0.004 ? null : prev.hitAt;
-      st[def.id] = { conf, noise, hist, status, risk: false, forecast, surprise, defects, inspected: prev.inspected + inspectedInc, effect: eff, hitAt };
-      sum += conf;
+      const hitAt = Math.max(eff, meff) > 0.015 ? prev.hitAt ?? t : Math.max(eff, meff) < 0.004 ? null : prev.hitAt;
+      st[def.id] = { conf, noise, hist, status, risk: false, forecast, surprise, defects, inspected: prev.inspected + inspectedInc, effect: eff, hitAt, health, hNoise, hHist, meff, mcomp: mcomps[def.id] ?? null, mstatus };
+      if (!def.machineOnly) sum += conf;
 
       // transitions → alerts
       if (status === 'alert' && prev.status !== 'alert') {
@@ -266,6 +307,13 @@ export const useSim = create<SimState>((set, get) => ({
       } else if (status === 'ok' && prev.status === 'alert') {
         newAlerts.push({ id: uid++, t, clock, kind: 'resolved', station: def.id, title: `${def.name} recovered`, body: `Confidence back to ${conf.toFixed(2)}` });
       }
+      if (mstatus === 'fault' && prev.mstatus !== 'fault') {
+        newAlerts.push({ id: uid++, t, clock, kind: 'critical', station: def.id, title: `${def.name}: machine fault`, body: `Health ${(health * 100).toFixed(0)} % · ${compName(def, mcomps[def.id])}` });
+      } else if (mstatus === 'warn' && prev.mstatus === 'ok') {
+        newAlerts.push({ id: uid++, t, clock, kind: 'warning', station: def.id, title: `${def.name}: machine degrading`, body: `Health ${(health * 100).toFixed(0)} % · ${compName(def, mcomps[def.id])}` });
+      } else if (mstatus === 'ok' && prev.mstatus === 'fault') {
+        newAlerts.push({ id: uid++, t, clock, kind: 'resolved', station: def.id, title: `${def.name}: machine recovered`, body: `Health back to ${(health * 100).toFixed(0)} %` });
+      }
       if (forecast != null && prev.forecast == null && status !== 'alert') {
         newAlerts.push({ id: uid++, t, clock, kind: 'prediction', station: def.id, title: `Predicted breach · ${def.name}`, body: `Trend crosses ${thr.toFixed(2)} in ~${forecast} min` });
       }
@@ -273,7 +321,7 @@ export const useSim = create<SimState>((set, get) => ({
 
     // Risk propagation downstream of alerting stations
     for (const def of STATIONS) {
-      if (st[def.id].status !== 'alert') continue;
+      if (st[def.id].status !== 'alert' && st[def.id].mstatus !== 'fault') continue;
       for (const d of DOWNSTREAM[def.id]) {
         if (st[d] && st[d].status !== 'alert') st[d].risk = true;
       }
@@ -290,8 +338,8 @@ export const useSim = create<SimState>((set, get) => ({
     const log = s.log.slice(-60);
     const picks = 3;
     for (let i = 0; i < picks; i++) {
-      const alerting = STATIONS.filter((d) => st[d.id].status !== 'ok');
-      const def = alerting.length && Math.random() < 0.45 ? alerting[Math.floor(Math.random() * alerting.length)] : STATIONS[Math.floor(Math.random() * STATIONS.length)];
+      const alerting = CAMS.filter((d) => st[d.id].status !== 'ok');
+      const def = alerting.length && Math.random() < 0.45 ? alerting[Math.floor(Math.random() * alerting.length)] : CAMS[Math.floor(Math.random() * CAMS.length)];
       const r = st[def.id];
       log.push({
         id: uid++,
@@ -306,10 +354,10 @@ export const useSim = create<SimState>((set, get) => ({
     }
 
     const plantHist = s.plantHist.slice(1);
-    plantHist.push(sum / STATIONS.length);
+    plantHist.push(sum / CAMS.length);
 
-    const totalUph = STATIONS.reduce((a, d) => a + d.uph, 0) / 6;
-    const alertCount = STATIONS.filter((d) => st[d.id].status === 'alert').length;
+    const totalUph = CAMS.reduce((a, d) => a + d.uph, 0) / 7;
+    const alertCount = STATIONS.filter((d) => st[d.id].status === 'alert' || st[d.id].mstatus === 'fault').length;
 
     let autoFired = s.autoFired;
     let incidents = s.incidents;
@@ -362,6 +410,11 @@ export const useSim = create<SimState>((set, get) => ({
   setRunning: (v) => set({ running: v }),
 }));
 
+function compName(def: StationDef, key: string | undefined) {
+  const c = COMPONENTS[def.equip].find((x) => x.key === key);
+  return c ? c.name.toLowerCase() : 'condition index falling';
+}
+
 function topDefect(stationId: string, incidents: Record<string, IncidentRT>) {
   for (const inc of Object.values(incidents)) {
     const sc = SCENARIO_BY_ID[inc.id];
@@ -385,8 +438,32 @@ export function nodeState(r: StationRT): NodeState {
   return 'ok';
 }
 
+/** Live readings for each component of a machine, derived from its health. */
+export interface CompRT extends CompDef {
+  value: number;
+  sev: number; // 0 healthy … 1 failed
+}
+export function components(def: StationDef, r: StationRT): CompRT[] {
+  const drop = clamp(r.meff / 0.3, 0, 1);
+  return COMPONENTS[def.equip].map((c, i) => {
+    const sev = clamp(c.key === r.mcomp ? drop : drop * 0.12 + Math.abs(r.hNoise) * 6 + ((i * 7 + def.id.charCodeAt(1)) % 5) * 0.012, 0, 1);
+    return { ...c, sev, value: c.nom + (c.bad - c.nom) * sev };
+  });
+}
+
+/** Availability × performance × quality, the usual way a plant scores a machine. */
+export function oee(def: StationDef, r: StationRT) {
+  const a = clamp(0.955 - r.meff * 0.75, 0.4, 1);
+  const p = clamp(0.93 + (def.health - 0.965) - r.meff * 0.5 - r.effect * 0.12, 0.4, 1);
+  const q = def.machineOnly ? 1 : clamp(1 - (1 - r.conf) * 0.8, 0.3, 1);
+  return { a, p, q, oee: a * p * q };
+}
+
 export interface HallSummary {
   id: HallId;
+  oee: number;
+  health: number;
+  faults: number;
   qi: number;
   state: NodeState;
   alerts: number;
@@ -404,21 +481,41 @@ export function hallSummary(id: HallId, st: Record<string, StationRT>): HallSumm
   let risks = 0;
   let forecasts = 0;
   let minConf = 1;
+  let cams = 0;
+  let o = 0;
+  let h = 0;
+  let faults = 0;
   for (const d of list) {
     const r = st[d.id];
-    sum += r.conf;
+    if (!d.machineOnly) {
+      sum += r.conf;
+      cams++;
+    }
+    o += oee(d, r).oee;
+    h += r.health;
     minConf = Math.min(minConf, r.conf);
+    if (r.mstatus === 'fault') faults++;
     if (r.status === 'alert') alerts++;
-    else if (r.status === 'warn') warns++;
+    else if (r.status === 'warn' || r.mstatus !== 'ok') warns++;
     else if (r.risk) risks++;
     if (r.forecast != null) forecasts++;
   }
-  const state: NodeState = alerts ? 'alert' : warns ? 'warn' : risks ? 'risk' : 'ok';
-  return { id, qi: sum / list.length, state, alerts, warns, risks, forecasts, minConf };
+  const state: NodeState = alerts || faults ? 'alert' : warns ? 'warn' : risks ? 'risk' : 'ok';
+  return { id, qi: cams ? sum / cams : 1, oee: o / list.length, health: h / list.length, faults, state, alerts, warns, risks, forecasts, minConf };
 }
 
 export function allHallSummaries(st: Record<string, StationRT>) {
   return Object.fromEntries(HALLS.map((h) => [h.id, hallSummary(h.id, st)])) as Record<HallId, HallSummary>;
+}
+
+export function plantOEE(st: Record<string, StationRT>) {
+  let o = 0;
+  let h = 0;
+  for (const d of STATIONS) {
+    o += oee(d, st[d.id]).oee;
+    h += st[d.id].health;
+  }
+  return { oee: o / STATIONS.length, health: h / STATIONS.length };
 }
 
 export function activeIncidents(incidents: Record<string, IncidentRT>) {
@@ -431,7 +528,7 @@ export function incidentForStation(stationId: string, incidents: Record<string, 
   for (const inc of Object.values(incidents)) {
     if (inc.resolvedAt != null) continue;
     const sc = SCENARIO_BY_ID[inc.id];
-    if (sc.origin === stationId || sc.effects.some((e) => e.station === stationId) || sc.steps.some((x) => x.node === stationId)) return sc;
+    if (sc.origin === stationId || sc.effects.some((e) => e.station === stationId) || sc.machine.some((e) => e.station === stationId) || sc.steps.some((x) => x.node === stationId)) return sc;
   }
   return null;
 }

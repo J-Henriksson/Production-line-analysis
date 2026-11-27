@@ -7,8 +7,8 @@
 <h3>Video-native quality intelligence for the factory floor</h3>
 
 <p>
-Every critical process gets a camera and a video model.<br/>
-Every model becomes a node on a live map of the plant.<br/>
+Every machine gets a camera and a video model, and reports its own health.<br/>
+All of it sits on one map you can zoom, from the supply chain down to a single spindle.<br/>
 When quality starts to slip, the map shows where, what it will hit next, and why.<br/>
 Because a small flaw at one station never stays at that station.
 </p>
@@ -21,9 +21,9 @@ Because a small flaw at one station never stays at that station.
 <img alt="Vite" src="https://img.shields.io/badge/Vite-8-0b7a4f?logo=vite&logoColor=white&labelColor=15191c" />
 </p>
 
-<img src="docs/shots/demo.gif" width="100%" alt="Animated walkthrough: calm plant, predicted breach, the flaw spreading downstream, the station camera, the ripple view, the case file" />
+<img src="docs/shots/demo.gif" width="100%" alt="Animated walkthrough: supply chain, plant, a flaw spreading downstream, zooming into one machine, the ripple view, the case file" />
 
-<sub>One continuous take: calm plant → predicted breach → the flaw spreading hall to hall → station camera → ripple view → case file.</sub>
+<sub>One continuous take: supply chain → plant → a flaw spreading hall to hall → zooming into the machine that shows it → ripple view → case file.</sub>
 
 </div>
 
@@ -36,7 +36,8 @@ Because a small flaw at one station never stays at that station.
 
 - [Why this exists](#why-this-exists)
 - [Mission](#mission)
-- [One map, three zoom levels](#one-map-three-zoom-levels)
+- [One map, four altitudes](#one-map-four-altitudes)
+- [Two signals per machine](#two-signals-per-machine)
 - [Every node is a camera with a model behind it](#every-node-is-a-camera-with-a-model-behind-it)
 - [When confidence dips, the map reacts](#when-confidence-dips-the-map-reacts)
 - [One flaw, the whole plant](#one-flaw-the-whole-plant)
@@ -69,46 +70,72 @@ A quality lead should be able to do three things from one screen:
 2. **See it coming.** Get warned before a threshold is crossed, and see what sits downstream of the problem.
 3. **Know why.** Follow the evidence from a customer complaint back to its root cause, then approve the fix.
 
-## One map, three zoom levels
+## One map, four altitudes
 
-The whole interface is a map of the factory. Zooming changes what a node means.
+The whole interface is one drawing of the factory. Scrolling does not switch screens; it changes how much of the same drawing is spelled out. Zoom in to check a part, zoom out to see what it is connected to.
 
 <table>
 <tr>
-<td width="33%"><img src="docs/shots/plant-nominal.jpg" alt="Plant view: six production halls with every station and conveyor, drawn as a process plan" /></td>
-<td width="33%"><img src="docs/shots/floor-assembly.jpg" alt="Floor view: the assembly hall with its six stations and conveyors" /></td>
-<td width="33%"><img src="docs/shots/station-live.jpg" alt="Station view: live camera feed and model output for Seal Press S3" /></td>
+<td width="25%"><img src="docs/shots/chain.jpg" alt="Supply-chain altitude: suppliers on the way in, customers on the way out, the plant as eight blocks" /></td>
+<td width="25%"><img src="docs/shots/plant-nominal.jpg" alt="Plant altitude: eight halls with every machine and conveyor" /></td>
+<td width="25%"><img src="docs/shots/floor-assembly.jpg" alt="Line altitude: the assembly hall with its stations, names and readings" /></td>
+<td width="25%"><img src="docs/shots/machine.jpg" alt="Machine altitude: the seal press with its live camera, product reading and machine components" /></td>
 </tr>
 <tr>
-<td align="center"><b>Plant</b><br/><sub>every hall, station and conveyor at once</sub></td>
-<td align="center"><b>Floor</b><br/><sub>a node is one process and its camera</sub></td>
-<td align="center"><b>Station</b><br/><sub>the live feed and the model's verdict</sub></td>
+<td align="center"><b>Supply chain</b><br/><sub>who feeds the plant, who it ships to</sub></td>
+<td align="center"><b>Plant</b><br/><sub>halls and what flows between them</sub></td>
+<td align="center"><b>Line</b><br/><sub>stations and conveyors</sub></td>
+<td align="center"><b>Machine</b><br/><sub>camera, product, components</sub></td>
 </tr>
 </table>
 
-- **Plant.** The site drawn as a process plan: six halls, each headed by its quality index, with every station and conveyor visible. Suppliers come in on one side and customers leave on the other. Hover a station and everything it feeds stays inked while the rest steps back.
-- **Floor.** Scroll in or click a hall. Equipment footprints and station names appear; each node is a single process — a press, a lathe, an oven — and the links are the conveyors between them.
-- **Station.** Click a node and you are looking through its camera, with the model's classification drawn on the frame.
+- **Supply chain.** Five suppliers on the way in, four customer groups on the way out, the plant as eight blocks. A flaw that started at a supplier is marked all the way back to that supplier; one that reached the field is marked out to the customers who have it.
+- **Plant.** Eight halls, 40 machines, every conveyor between them. Each hall carries its quality index and OEE. Dotted lines are utilities: compressed air, coolant, cooling water. Hover a machine and everything it feeds stays inked while the rest steps back.
+- **Line.** Scroll in or click a hall. Equipment footprints, station names and both readings per station appear.
+- **Machine.** Keep scrolling. Above the conveyor: the machine's camera, playing live in place on the drawing, and what the model says about the product. Below it: the machine's own health, OEE and component readings.
 
-Zoom back out and the hall outline carries the state of its worst station. A red press on the floor is a red hall on the plant view, so a problem is visible at whatever level you happen to be looking.
+The ladder at the top left says which altitude you are at and jumps between them. `Esc` steps back up one level.
 
 A healthy plant is black on grey. Colour is reserved: red is a flaw that has landed, amber is where it will go next, blue is a predicted breach.
 
 <p align="center">
-<img src="docs/shots/plant-nominal.jpg" width="100%" alt="Plant view with all six halls nominal" />
-<br/><sub>The plant on a good day: six halls, 29 camera stations, 42 process links, all nominal.</sub>
+<img src="docs/shots/plant-nominal.jpg" width="100%" alt="Plant view with all eight halls nominal" />
+<br/><sub>The plant on a good day: eight halls, 40 machines, 37 cameras, all nominal.</sub>
 </p>
 
+### The plant is laid out the way real ones are
+
+The fictional pump plant borrows its structure from how the Nordic manufacturers behind this challenge build things: goods in and incoming inspection; **parallel machining lines per component** (housings on one, shafts on another, the way an engine plant runs separate block and crankshaft lines); heat and surface treatment; a **sub-assembly shop** (motors) feeding a takt-driven main line at a marriage point; **end-of-line test cells with a rework loop**; dispatch. Utilities sit in the middle and serve all of it, which is why one clogged compressor filter can show up in five machines at once.
+
+## Two signals per machine
+
+Every station mark on the map is a square with a dot in it. The **square is the machine**; the **dot is the product it makes**. They are tracked separately because they fail separately, and which one moves first says what kind of problem it is.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/shots/machine.jpg" alt="Seal press: product reading in red, machine health normal" /></td>
+<td width="50%"><img src="docs/shots/air-machine.jpg" alt="Torque station: machine health in red, air supply low, product reading following" /></td>
+</tr>
+<tr>
+<td align="center"><b>Product bad, machine fine</b><br/><sub>Seal press: confidence 0.73, health 97 %. Look upstream, at the material.</sub></td>
+<td align="center"><b>Machine first, product follows</b><br/><sub>Torque station: air supply 6.0 bar, health 78 %. Look at what the machine depends on.</sub></td>
+</tr>
+</table>
+
+- **Product quality** comes from the camera: a confidence score per clip against an alert threshold, with a forecast.
+- **Machine health** comes from the machine: a condition index, OEE (availability × performance × quality) and four component readings per machine type, such as spindle vibration, press force, air supply or zone temperature.
+- **Utilities** are machines with no product of their own. They have no dot, only a frame, and a fault in one reaches every machine that draws on it.
+
 <p align="center">
-<img src="docs/shots/floor-assembly.jpg" width="100%" alt="Assembly floor during an incident: Seal Press S3 in red, the stations it feeds in amber" />
-<br/><sub>Inside Hall D on a bad day: Seal Press S3 is below threshold, and every station it feeds is marked at risk.</sub>
+<img src="docs/shots/air.jpg" width="100%" alt="Plant view: a compressor fault in Utilities reaching five machines in Assembly along the air line" />
+<br/><sub>Scenario 4: a clogging intake filter on the compressor. No machine in Assembly is faulty; they share a supply.</sub>
 </p>
 
 ## Every node is a camera with a model behind it
 
 <p align="center">
 <img src="docs/shots/camera-wall.jpg" width="100%" alt="Six line cameras with the model view drawn on top" />
-<br/><sub>Six of the 29 line cameras. Top row: three stations below threshold. Bottom row: three running normally. The footage is stock video standing in for the plant's cameras.</sub>
+<br/><sub>Six of the 37 line cameras. Top row: three stations below threshold. Bottom row: three running normally. The footage is stock video standing in for the plant's cameras.</sub>
 </p>
 
 Each station runs a video classifier over short clips from its camera. The prototype is designed around [V-JEPA 2][vjepa2], Meta's self-supervised video model, with a small classification head per station. Opening a node shows everything that model knows:
@@ -117,12 +144,13 @@ Each station runs a video classifier over short clips from its camera. The proto
 <img src="docs/shots/station-live.jpg" width="100%" alt="Seal Press S3 station panel with the line camera, model view, confidence figures and the confidence chart crossing the threshold" />
 </p>
 
-- **Line camera** with the detection drawn on the frame. *Use my camera* runs the same overlay on your own device's camera.
+- **Line camera** with the detection drawn on the frame. At machine altitude the same camera plays in place on the map. *Use my camera* runs the same overlay on your own device's camera.
 - **Model view**: the patches of the picture that differ most from what the previous frames predicted. In the prototype this is computed from the actual pixels, 32 × 18 patches per frame, so it follows whatever the camera sees.
 - **Prediction error** per frame, as a running trace under the picture.
 - **3D model**: an orbitable model of the station and the camera's field of view. Its work surface carries the procedural scene the detections are drawn on.
 - **Quality confidence**, live, against the alert threshold, with a forecast of where the trend is heading.
 - **Defect classes** with a probability for each.
+- **Machine**: health, OEE with its three factors, and the component readings.
 - **What this station touches**: how many stations and halls a flaw starting here can reach, and the stations directly upstream and downstream with their current confidence.
 - **Model card**: backbone, head, registry path, serving endpoint and the lineage table.
 
@@ -167,10 +195,10 @@ Each station runs a video classifier over short clips from its camera. The proto
 
 The threshold is one slider in the top bar. Move it and every node on the map re-evaluates.
 
-The same view scales to a bad day. Here three unrelated incidents are running at once: spindle wear on a lathe in Machining, a curing oven running cold in Surface Treatment, and the seal problem in Assembly.
+The same view scales to a bad day. Here three unrelated incidents are running at once: spindle wear on a lathe in Machining, an air-pressure sag from Utilities, and the seal problem in Assembly.
 
 <p align="center">
-<img src="docs/shots/multi-incident.jpg" width="100%" alt="Plant view with three simultaneous incidents across four halls" />
+<img src="docs/shots/multi-incident.jpg" width="100%" alt="Plant view with three simultaneous incidents across five halls" />
 </p>
 
 ## One flaw, the whole plant
@@ -196,13 +224,13 @@ The left rail lists these stops in order as they happen, and the same route is m
 <img src="docs/shots/ripple.jpg" width="100%" alt="Ripple page: plant seismograph with the flaw stepping from station to station, and the cost of stopping it at each stage" />
 </p>
 
-- **Plant seismograph.** One row per camera station in the order parts move through the plant, time running left to right. Ink appears only where a station has drifted from its own normal, so a spreading flaw reads as a stain stepping down the page. The black line joins the moments it landed at each station. To the right of *now*, hatching marks the stations that are exposed but not yet reached.
+- **Plant seismograph.** One row per machine in the order parts move through the plant, time running left to right. Red is the product drifting from its own normal; the ink line under it is the machine doing the same. A spreading flaw reads as a stain stepping down the page. The black line joins the moments it landed at each station. To the right of *now*, hatching marks the stations that are exposed but not yet reached.
 - **The same flaw, four prices.** What it costs per unit to stop it at each stage: SEK 9 at the dock, SEK 140 at the press, SEK 620 at leak test, SEK 1,800 in the field. That is 200× between the first place it could be caught and the last.
 - **Where a flaw would spread furthest.** Every station ranked by how much of the plant sits downstream of it. The same thing is available on the map: hover any station to see what it feeds.
 
 <p align="center">
 <img src="docs/shots/hover-reach.jpg" width="100%" alt="Hovering a station on the plant view inks everything it feeds downstream" />
-<br/><sub>Hovering one mill in Machining: 20 stations in three more halls, then the customer.</sub>
+<br/><sub>Hovering one mill in Machining: 20 machines in four more halls, then the customer.</sub>
 </p>
 
 ## From alert to root cause
@@ -248,7 +276,7 @@ In the demo scenario this adds up to **SEK 2.38M** of warranty and scrap exposur
 
 ## How easily it applies to a real plant
 
-**1. A plant is a config file.** The whole demo plant — six halls, 29 stations and the flows between them — is described as data in [`src/data/plant.ts`](src/data/plant.ts). A station is one entry and a conveyor is one line:
+**1. A plant is a config file.** The whole demo plant — eight halls, 40 machines, the conveyors and utility lines between them — is described as data in [`src/data/plant.ts`](src/data/plant.ts). A station is one entry and a conveyor is one line:
 
 ```ts
 // a station: where it is, what it makes, what the model can call out (trimmed)
@@ -319,6 +347,10 @@ It also reaches customer service. When a ticket comes in, the agent handling it 
 
 ## Try it
 
+**Live:** https://j-henriksson.github.io/Production-line-analysis-/
+
+Or run it locally:
+
 ```bash
 npm install
 npm run dev        # http://localhost:5291
@@ -327,21 +359,21 @@ npm run build      # static bundle in dist/
 
 ### Three-minute demo
 
-1. **Load the page.** The plant comes up calm: black on grey. Hover a station in Hall A to show how much of the plant it feeds.
+1. **Load the page.** The plant comes up calm: black on grey. Scroll out to the supply chain and back. Hover a station in Hall A to show how much of the plant it feeds.
 2. **Wait about 18 seconds.** Seal Press S3 gets a blue *breach predicted* chip, then turns red. Amber spreads downstream, and the route of the flaw is marked back to the supplier lot.
 3. **Read the rail.** The cause is a seal lot that passed incoming QC. Nothing was out of spec.
-4. **Click Seal Press S3** for the line camera and the confidence chart crossing the threshold. Switch to **3D model**.
+4. **Scroll into Seal Press S3.** The camera plays on the machine: product in red, machine health normal, so the cause is the material. Click it for the full sheet and the **3D model**.
 5. **Ripple view.** The stain stepping down the page, then the price ladder: 200× between the dock and the field.
 6. **Open case.** Walk through the evidence and the SEK 2.38M exposure, then **Approve**. S3 recovers and "Exposure avoided" goes up.
 7. **Architecture.** The same flaw's path through the system, and the write-back after approval.
 
 | Key | Action |
 |---|---|
-| `1` `2` `3` | Trigger an incident: seal, spindle, oven |
+| `1` `2` `3` `4` | Trigger an incident: seal, spindle, oven, compressed air |
 | `D` | Open the scenarios panel |
 | `R` | Reset |
 | `F` | Fit the whole plant |
-| `Esc` | Back out one level |
+| `Esc` | Close the sheet, then step up one altitude |
 
 URL flag: `?auto=0` stops the seal incident from starting by itself.
 
@@ -349,13 +381,13 @@ URL flag: `?auto=0` stops the seal incident from starting by itself.
 
 | File | What it holds |
 |---|---|
-| [`src/data/plant.ts`](src/data/plant.ts) | Company name, halls, stations, flows, coordinates |
+| [`src/data/plant.ts`](src/data/plant.ts) | Company name, halls, machines, conveyors, utility lines, suppliers and customers, component readings per machine type |
 | [`src/data/scenarios.ts`](src/data/scenarios.ts) | Incidents: which stations they hit, the ripple steps, the cost ladder, evidence, actions, answers, support cases |
 | [`src/data/feeds.ts`](src/data/feeds.ts) | Which camera clip each station plays |
 | [`src/data/architecture.ts`](src/data/architecture.ts) | Boxes, arrows and tables on the Architecture page |
-| [`src/sim/store.ts`](src/sim/store.ts) | The simulation: noise, thresholds, forecasts, downstream exposure |
+| [`src/sim/store.ts`](src/sim/store.ts) | The simulation: product confidence, machine health, OEE, forecasts, downstream exposure |
 | [`src/sim/ripple.ts`](src/sim/ripple.ts) | Step states, routes along the conveyors, reach figures |
-| [`src/map/`](src/map) | The plant drawing, camera and zoom levels |
+| [`src/map/`](src/map) | The plant drawing, the camera and its four altitudes, the in-place machine camera |
 | [`src/video/CameraFeed.tsx`](src/video/CameraFeed.tsx) | Line camera and the overlay computed from its pixels |
 | [`src/video/StationTwin.tsx`](src/video/StationTwin.tsx), [`scenes.ts`](src/video/scenes.ts) | 3D station model and its procedural work surface |
 | [`src/pages/`](src/pages) | Ripple and Architecture |
@@ -369,7 +401,7 @@ URL flag: `?auto=0` stops the seal incident from starting by itself.
 | Map, zoom levels, station panel, ripple view, case file, architecture page | Built and interactive |
 | Camera feeds | Stock factory footage, 15 clips ([sources and licences](public/feeds/CREDITS.md)), or your device's camera. The patch map is computed live from the pixels; the defect label, and the pull toward the part while an incident is running, are scripted |
 | 3D station models | Built in the browser; the work surface is a procedural scene, six types |
-| Model scores and forecasts | Simulated in the browser, driven by three scripted incidents |
+| Model scores, machine health and forecasts | Simulated in the browser, driven by four scripted incidents |
 | Evidence, hypotheses, chat answers, SEK figures | Scripted demo data |
 | Databricks | Table and model names follow a Unity Catalog layout, and the Architecture page is a reference design; no workspace is connected |
 

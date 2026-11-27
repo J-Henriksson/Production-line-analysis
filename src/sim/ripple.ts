@@ -2,7 +2,7 @@
 // Turns a scenario's causal steps into live state, map geometry and reach figures.
 
 import {
-  DOWNSTREAM, FLOWS, HALLS, LINKS, STATIONS, STATION_BY_ID, flowPoints, hallOfNode, linkPoints, worldPos,
+  DOWNSTREAM, FLOWS, HALLS, LINKS, SERVICES, STATIONS, STATION_BY_ID, flowPoints, hallOfNode, linkPoints, worldPos,
   type HallId, type Pt,
 } from '../data/plant';
 import type { RippleStep, Scenario } from '../data/scenarios';
@@ -34,9 +34,9 @@ export function stepStates(sc: Scenario, inc: IncidentRT | undefined, st: Record
     let s: StepState;
     if (!inc) s = 'pending';
     else if (r) {
-      if (r.status === 'alert') s = 'breach';
-      else if (r.status === 'warn') s = 'degrading';
-      else if (r.effect > DRIFT) s = 'drift';
+      if (r.status === 'alert' || r.mstatus === 'fault') s = 'breach';
+      else if (r.status === 'warn' || r.mstatus === 'warn') s = 'degrading';
+      else if (r.effect > DRIFT || r.meff > DRIFT) s = 'drift';
       else if (resolved) s = 'cleared';
       else if (r.risk) s = 'exposed';
       else s = 'pending';
@@ -81,7 +81,13 @@ export function pathBetween(a: string, b: string): Pt[] {
     }
   }
   let pts: Pt[];
-  if (!prev.has(b)) pts = [worldPos(a), worldPos(b)];
+  const service = SERVICES.find((sv) => sv.from === a && sv.hall === hallOfNode(b));
+  if (service) {
+    // a utility reaches a machine along its service line, then across the hall floor
+    const end = service.pts[service.pts.length - 1];
+    const to = worldPos(b);
+    pts = [worldPos(a), ...service.pts.map(([x, y]) => ({ x, y })), { x: end[0], y: to.y }, to];
+  } else if (!prev.has(b)) pts = [worldPos(a), worldPos(b)];
   else {
     const segs: Pt[][] = [];
     for (let n = b; n !== a; n = prev.get(n)!.from) segs.unshift(prev.get(n)!.pts);
@@ -108,7 +114,7 @@ export type ZoneState = 'clear' | 'exposed' | 'hit' | 'breach';
 export type ZoneId = 'SUP' | HallId | 'CUST';
 export const ZONES: { id: ZoneId; label: string }[] = [
   { id: 'SUP', label: 'Supply' },
-  ...HALLS.map((h) => ({ id: h.id as ZoneId, label: h.short })),
+  ...HALLS.filter((h) => h.id !== 'U').map((h) => ({ id: h.id as ZoneId, label: h.short })),
   { id: 'CUST', label: 'Field' },
 ];
 
@@ -120,7 +126,7 @@ export interface Reach {
 }
 
 export function plantReach(st: Record<string, StationRT>, open: { sc: Scenario; states: StepState[] }[]): Reach {
-  const zones = Object.fromEntries(ZONES.map((z) => [z.id, 'clear'])) as Record<ZoneId, ZoneState>;
+  const zones = Object.fromEntries([...ZONES.map((z) => z.id), 'U'].map((z) => [z, 'clear'])) as Record<ZoneId, ZoneState>;
   const up = (z: ZoneId, s: ZoneState) => {
     const rank = { clear: 0, exposed: 1, hit: 2, breach: 3 };
     if (rank[s] > rank[zones[z]]) zones[z] = s;
@@ -129,10 +135,10 @@ export function plantReach(st: Record<string, StationRT>, open: { sc: Scenario; 
   let exposed = 0;
   for (const d of STATIONS) {
     const r = st[d.id];
-    if (r.status === 'alert') {
+    if (r.status === 'alert' || r.mstatus === 'fault') {
       hit++;
       up(d.hall, 'breach');
-    } else if (r.status === 'warn' || r.effect > DRIFT) {
+    } else if (r.status === 'warn' || r.mstatus === 'warn' || r.effect > DRIFT || r.meff > DRIFT) {
       hit++;
       up(d.hall, 'hit');
     } else if (r.risk) {

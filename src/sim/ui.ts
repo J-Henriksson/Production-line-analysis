@@ -1,7 +1,14 @@
 import { create } from 'zustand';
 import type { HallId } from '../data/plant';
 
-export type Level = 'plant' | 'floor';
+/** The four altitudes of the map, from the supply chain down to one machine. */
+export type Level = 'chain' | 'plant' | 'floor' | 'machine';
+export const LEVELS: { id: Level; label: string; hint: string }[] = [
+  { id: 'chain', label: 'Supply chain', hint: 'who feeds the plant and who it ships to' },
+  { id: 'plant', label: 'Plant', hint: 'halls and what flows between them' },
+  { id: 'floor', label: 'Line', hint: 'stations and conveyors' },
+  { id: 'machine', label: 'Machine', hint: 'camera, product and components' },
+];
 export type Page = 'plant' | 'ripple' | 'architecture';
 export type Media = 'camera' | 'model';
 
@@ -19,6 +26,7 @@ interface UIState {
   scenariosOpen: boolean;
   level: Level;
   focusHall: HallId | null;
+  focusStation: string | null; // the machine under the centre of the view at machine level
   pins: boolean; // numbered ripple pins on the map
   media: Media;
   hover: { id: string; x: number; y: number } | null;
@@ -27,7 +35,7 @@ interface UIState {
   investigate: (id: string | null) => void;
   setSupport: (v: boolean) => void;
   setScenarios: (v: boolean) => void;
-  setLevel: (l: Level, hall: HallId | null) => void;
+  setLevel: (l: Level, hall: HallId | null, station?: string | null) => void;
   setPins: (v: boolean) => void;
   setMedia: (m: Media) => void;
   setHover: (h: UIState['hover']) => void;
@@ -41,6 +49,7 @@ export const useUI = create<UIState>((set, get) => ({
   scenariosOpen: false,
   level: 'plant',
   focusHall: null,
+  focusStation: null,
   pins: true,
   media: 'camera',
   hover: null,
@@ -52,9 +61,9 @@ export const useUI = create<UIState>((set, get) => ({
   investigate: (id) => set({ investigating: id }),
   setSupport: (v) => set({ supportOpen: v, selected: v ? null : get().selected }),
   setScenarios: (v) => set({ scenariosOpen: v }),
-  setLevel: (level, focusHall) => {
+  setLevel: (level, focusHall, focusStation = null) => {
     const s = get();
-    if (s.level !== level || s.focusHall !== focusHall) set({ level, focusHall });
+    if (s.level !== level || s.focusHall !== focusHall || s.focusStation !== focusStation) set({ level, focusHall, focusStation });
   },
   setPins: (pins) => set({ pins }),
   setMedia: (media) => set({ media }),

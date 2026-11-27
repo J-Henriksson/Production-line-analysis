@@ -1,4 +1,4 @@
-import { HALLS, PLANT_RECT, type HallId } from '../data/plant';
+import { CELL, CHAIN_RECT, HALLS, PLANT_RECT, STATIONS, worldPos, type HallId } from '../data/plant';
 import { useUI } from '../sim/ui';
 
 export interface Cam {
@@ -69,10 +69,25 @@ class CameraController {
     return this.fitRectCam(PLANT_RECT, 36, 0).k;
   }
 
+  /** Zoom relative to "whole plant fits": below 1 the supply chain appears, above it lines, then machines. */
+  get ratio() {
+    return this.cam.k / this.plantK;
+  }
+
+  /** Visibility (0..1) of each altitude's own detail at the current zoom. They cross-fade. */
+  get bands() {
+    const r = this.ratio;
+    return {
+      chain: 1 - sstep(0.76, 0.96, r), // suppliers and customers beyond the fence
+      plant: sstep(0.6, 0.8, r) * (1 - sstep(1.5, 2.1, r)), // hall-level summaries
+      line: sstep(1.5, 2.1, r), // station names and equipment
+      machine: sstep(4.4, 5.6, r), // camera, product, components
+    };
+  }
+
   /** 0 = plant abstraction, 1 = floor detail */
   get lod() {
-    const ratio = this.cam.k / this.plantK;
-    return sstep(1.5, 2.1, ratio);
+    return this.bands.line;
   }
 
   viewBox() {
@@ -86,23 +101,36 @@ class CameraController {
     if (!this.svg || !this.host) return;
     const vb = this.viewBox();
     this.svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
-    const lod = this.lod;
-    this.host.style.setProperty('--lod', lod.toFixed(3));
-    this.host.style.setProperty('--ilod', (1 - lod).toFixed(3));
+    const b = this.bands;
+    const lod = b.line;
+    const st = this.host.style;
+    st.setProperty('--lod', lod.toFixed(3));
+    st.setProperty('--ilod', (1 - lod).toFixed(3));
+    st.setProperty('--l0', b.chain.toFixed(3));
+    st.setProperty('--nl0', (1 - b.chain).toFixed(3));
+    st.setProperty('--l1', b.plant.toFixed(3));
+    st.setProperty('--l3', b.machine.toFixed(3));
+    st.setProperty('--nl3', (1 - b.machine).toFixed(3));
     const k = this.cam.k;
-    this.host.style.setProperty('--k', k.toFixed(3));
-    // --ik turns a group into screen pixels; --ms keeps station markers between 6.5 and 13 px
-    this.host.style.setProperty('--ik', (1 / k).toFixed(4));
-    this.host.style.setProperty('--ms', (Math.max(6.5, Math.min(13, 13 * k * 0.5)) / (13 * k)).toFixed(3));
-    this.svg.classList.toggle('tight', k < 0.52); // halls too narrow for their full names
-    this.svg.classList.toggle('is-floor', lod > 0.5);
-    this.svg.classList.toggle('is-plant', lod <= 0.5);
+    st.setProperty('--k', k.toFixed(3));
+    // --ik turns a group into screen pixels; --ms keeps station markers between 6 and 15 px
+    st.setProperty('--ik', (1 / k).toFixed(4));
+    // machine sheets: type grows with the sheet, from 1x to 1.7x
+    st.setProperty('--mk', (Math.max(1, Math.min(1.7, k / 2.2)) / k).toFixed(4));
+    st.setProperty('--ms', (Math.max(6, Math.min(15, 13 * k * 0.42)) / (13 * k)).toFixed(3));
+    const level = b.machine > 0.5 ? 'machine' : lod > 0.5 ? 'floor' : b.chain > 0.5 ? 'chain' : 'plant';
+    const cl = this.svg.classList;
+    cl.toggle('tight', k < 0.5); // halls too narrow for their full names
+    cl.toggle('is-floor', lod > 0.5);
+    cl.toggle('is-plant', lod <= 0.5);
+    cl.toggle('is-machine', level === 'machine');
+    cl.toggle('is-chain', level === 'chain');
     for (const fn of this.listeners) fn(this.cam);
 
-    // focus hall = hall under the visible centre
-    const level = lod > 0.5 ? 'floor' : 'plant';
+    // what is under the centre of the view: the hall at line level, the machine at machine level
     let focus: HallId | null = null;
-    if (level === 'floor') {
+    let station: string | null = null;
+    if (level === 'floor' || level === 'machine') {
       const c = this.visibleCenter();
       let best = Infinity;
       for (const h of HALLS) {
@@ -115,8 +143,20 @@ class CameraController {
         }
       }
       if (best > 220) focus = null;
+      if (level === 'machine') {
+        let bd = Infinity;
+        for (const s of STATIONS) {
+          const p = worldPos(s.id);
+          const d = Math.hypot(p.x - c.x, p.y - c.y);
+          if (d < bd) {
+            bd = d;
+            station = s.id;
+          }
+        }
+        if (bd > CELL.w) station = null;
+      }
     }
-    useUI.getState().setLevel(level, focus);
+    useUI.getState().setLevel(level, focus, station);
   }
 
   visibleCenter() {
@@ -153,6 +193,16 @@ class CameraController {
       if (p < 1) this.raf = requestAnimationFrame(step);
     };
     this.raf = requestAnimationFrame(step);
+  }
+
+  fitChain(dur?: number) {
+    this.flyTo(this.fitRectCam(CHAIN_RECT, 30), dur);
+  }
+
+  /** Bring one machine and the room around it to fill most of the view. */
+  fitStation(id: string, dur?: number) {
+    const p = worldPos(id);
+    this.flyTo(this.fitRectCam({ x: p.x - CELL.w / 2 - 14, y: p.y - CELL.h / 2 - 12, w: CELL.w + 28, h: CELL.h + 24 }, 70), dur);
   }
 
   fitPlant(dur?: number) {
@@ -193,7 +243,7 @@ class CameraController {
 
   private clampK(k: number) {
     const pk = this.plantK;
-    return Math.max(pk * 0.7, Math.min(pk * 9, k));
+    return Math.max(pk * 0.52, Math.min(pk * 14, k));
   }
 
   private onWheel = (e: WheelEvent) => {
