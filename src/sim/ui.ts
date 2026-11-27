@@ -36,6 +36,7 @@ interface UIState {
   selected: string | null;
   investigating: string | null;
   supportOpen: boolean;
+  agentOpen: boolean;
   scenariosOpen: boolean;
   railOpen: boolean; // phones: whether the summary panel under the map is expanded
   level: Level;
@@ -49,6 +50,7 @@ interface UIState {
   select: (id: string | null) => void;
   investigate: (id: string | null) => void;
   setSupport: (v: boolean) => void;
+  setAgent: (v: boolean) => void;
   setScenarios: (v: boolean) => void;
   setRailOpen: (v: boolean) => void;
   setLevel: (l: Level, hall: HallId | null, station?: string | null) => void;
@@ -63,6 +65,7 @@ export const useUI = create<UIState>((set, get) => ({
   selected: null,
   investigating: null,
   supportOpen: false,
+  agentOpen: false,
   scenariosOpen: false,
   railOpen: false,
   level: 'plant',
@@ -76,9 +79,10 @@ export const useUI = create<UIState>((set, get) => ({
     if (location.hash !== `#/${page}`) history.replaceState(null, '', `${location.pathname}${location.search}#/${page}`);
     set({ page, hover: null });
   },
-  select: (id) => set({ selected: id, supportOpen: id ? false : get().supportOpen }),
+  select: (id) => set({ selected: id, supportOpen: id ? false : get().supportOpen, agentOpen: id ? false : get().agentOpen }),
   investigate: (id) => set({ investigating: id }),
-  setSupport: (v) => set({ supportOpen: v, selected: v ? null : get().selected }),
+  setSupport: (v) => set({ supportOpen: v, selected: v ? null : get().selected, agentOpen: v ? false : get().agentOpen }),
+  setAgent: (v) => set({ agentOpen: v, selected: v ? null : get().selected, supportOpen: v ? false : get().supportOpen }),
   setScenarios: (v) => set({ scenariosOpen: v }),
   setRailOpen: (v) => set({ railOpen: v }),
   setLevel: (level, focusHall, focusStation = null) => {

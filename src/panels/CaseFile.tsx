@@ -4,9 +4,11 @@ import { SCENARIO_BY_ID, type Scenario, type StepKind } from '../data/scenarios'
 import { useSim } from '../sim/store';
 import { STEP_LABEL, stepStates } from '../sim/ripple';
 import { useUI } from '../sim/ui';
+import { ask } from '../agent/agent';
 import { Icon } from '../components/Icon';
 import { camera } from '../map/camera';
 import { fmtSEK } from './Rail';
+import { SpecFinding } from './SpecFinding';
 
 export const SOURCE: Record<StepKind, string> = {
   vision: 'Camera',
@@ -118,6 +120,7 @@ function Case({ sc }: { sc: Scenario }) {
                 </tbody>
               </table>
             </section>
+            {sc.spec && <SpecFinding spec={sc.spec} />}
           </div>
 
           <div className="cf-col">
@@ -193,7 +196,7 @@ function useTyping(text: string, start: boolean, cps = 110) {
 
 function Ask({ sc }: { sc: Scenario }) {
   const [started, setStarted] = useState(false);
-  const [extra, setExtra] = useState<{ q: string; a: string }[]>([]);
+  const [extra, setExtra] = useState<{ q: string; a: string | null; cites?: string[] }[]>([]);
   const [draft, setDraft] = useState('');
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -206,17 +209,13 @@ function Ask({ sc }: { sc: Scenario }) {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [typed, extra]);
 
-  const send = () => {
+  const send = async () => {
     const q = draft.trim();
     if (!q) return;
     setDraft('');
-    setExtra((x) => [
-      ...x,
-      {
-        q,
-        a: `I checked ${sc.evidence.length} sources for that. The strongest signal is still ${sc.rootCause.title} (${Math.round(sc.rootCause.confidence * 100)} %). ${sc.evidence[1]?.text ?? ''} The question is logged with the case so the 8D report reflects it.`,
-      },
-    ]);
+    setExtra((x) => [...x, { q, a: null }]);
+    const r = await ask(q, { incident: sc.id });
+    setExtra((x) => x.map((m, i) => (i === x.length - 1 && m.a == null ? { q: m.q, a: r.text, cites: r.sources } : m)));
   };
 
   return (
@@ -233,7 +232,7 @@ function Ask({ sc }: { sc: Scenario }) {
           )}
         </div>
         {extra.map((m, i) => (
-          <Extra key={i} q={m.q} a={m.a} />
+          <Extra key={i} q={m.q} a={m.a} cites={m.cites} />
         ))}
       </div>
       <div className="ask-in">
@@ -244,17 +243,19 @@ function Ask({ sc }: { sc: Scenario }) {
   );
 }
 
-function Extra({ q, a }: { q: string; a: string }) {
-  const [go, setGo] = useState(false);
-  useEffect(() => {
-    const t = setTimeout(() => setGo(true), 600);
-    return () => clearTimeout(t);
-  }, []);
-  const typed = useTyping(a, go);
+function Extra({ q, a, cites }: { q: string; a: string | null; cites?: string[] }) {
+  const typed = useTyping(a ?? '', a != null);
   return (
     <>
       <p className="q">{q}</p>
-      <div className="a">{go ? typed : <span className="dots">…</span>}</div>
+      <div className="a">
+        {a != null ? typed : <span className="dots">…</span>}
+        {a != null && typed.length === a.length && cites && cites.length > 0 && (
+          <div className="cites mono">
+            {cites.map((c) => <span key={c}>{c}</span>)}
+          </div>
+        )}
+      </div>
     </>
   );
 }

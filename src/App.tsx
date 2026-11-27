@@ -4,6 +4,7 @@ import { PlantMap } from './map/PlantMap';
 import { camera } from './map/camera';
 import { Architecture } from './pages/Architecture';
 import { Ripple } from './pages/Ripple';
+import { AgentDrawer } from './panels/AgentDrawer';
 import { CaseFile } from './panels/CaseFile';
 import { Rail } from './panels/Rail';
 import { StationDrawer } from './panels/StationDrawer';
@@ -41,13 +42,18 @@ export default function App() {
       if (e.key === 'Escape') {
         if (ui.investigating) return;
         if (ui.scenariosOpen) ui.setScenarios(false);
-        else if (ui.selected || ui.supportOpen) {
+        else if (ui.selected || ui.supportOpen || ui.agentOpen) {
           ui.select(null);
           ui.setSupport(false);
+          ui.setAgent(false);
           camera.setInset(0);
         } else if (ui.level === 'machine' && ui.focusHall) camera.fitHall(ui.focusHall);
         else if (ui.level === 'floor') camera.fitPlant();
         else if (ui.level === 'plant') camera.fitChain();
+      } else if (k === 'a') {
+        e.preventDefault();
+        if (ui.page !== 'plant') ui.setPage('plant');
+        ui.setAgent(!ui.agentOpen);
       } else if (k === 'd') ui.setScenarios(!ui.scenariosOpen);
       else if (k === 'r') sim.reset();
       else if (k === 't') ui.setTheme(ui.theme === 'light' ? 'dark' : 'light');
@@ -74,6 +80,7 @@ export default function App() {
           <PlantMap />
           <StationDrawer />
           <SupportDrawer />
+          <AgentDrawer />
         </main>
       </div>
       {page === 'ripple' && <Ripple />}

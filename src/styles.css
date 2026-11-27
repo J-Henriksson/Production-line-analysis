@@ -850,6 +850,69 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--rule); 
 .trow.l-alert { color: var(--red); font-weight: 600; }
 .trow.l-warn .v { color: var(--red); }
 
+/* Detective (Ask) drawer */
+.drawer.agent .dr-scroll { flex: 1; }
+.ag-mode { font-size: 11px; color: var(--ink-3); padding: 6px 16px; border-bottom: 1px solid var(--rule-2); }
+.ag-mode b { color: var(--amber-ink); font-weight: 650; }
+.ag-mode.genie b { color: var(--ink); }
+.ag-empty p { font-size: 12px; color: var(--ink-3); margin-bottom: 8px; }
+.ag-sugg { display: flex; flex-wrap: wrap; gap: 6px; }
+.ag-sugg .btn { white-space: normal; height: auto; min-height: 24px; padding: 3px 9px; text-align: left; font-weight: 500; }
+.ag-sugg.next { margin-top: 10px; }
+.ag-turn { margin-bottom: 18px; }
+.ag-q { font-size: 12.5px; font-weight: 650; border-left: 2px solid var(--ink); padding-left: 10px; margin-bottom: 6px; }
+.ag-a { font-size: 12.5px; line-height: 1.55; color: var(--ink-2); padding-left: 12px; }
+.ag-a > p { white-space: pre-line; }
+.ag-tbl { margin-top: 9px; }
+.ag-sql { margin-top: 8px; }
+.ag-sql-t { font-size: 11px; color: var(--ink-3); text-decoration: underline; text-underline-offset: 2px; }
+.ag-sql-t:hover { color: var(--ink); }
+.ag-sql pre { font-size: 10.5px; line-height: 1.5; background: var(--paper); border: 1px solid var(--rule); padding: 8px 10px; margin-top: 5px; overflow-x: auto; color: var(--ink-2); white-space: pre; }
+.ag-in { margin: 0 16px 14px; }
+.ask-in button:disabled { opacity: 0.4; }
+
+/* Spec finding (case file) */
+.spec-lead { font-size: 12.5px; line-height: 1.5; color: var(--ink-2); margin-bottom: 8px; }
+.spec-lead b { color: var(--ink); font-weight: 650; }
+.spec-chart svg { width: 100%; height: auto; display: block; }
+.spec-grid { stroke: var(--rule-2); stroke-width: 1; }
+.spec-ax { font: 10px var(--mono); fill: var(--ink-3); }
+.spec-val { font: 600 10px var(--mono); fill: var(--ink); }
+.spec-bar { fill: var(--ink-3); transition: fill 0.12s; }
+.spec-bar.bad { fill: var(--red); }
+.spec-bar.on { fill: var(--ink); }
+.spec-bar.bad.on { filter: brightness(1.15); fill: var(--red); }
+.spec-reject { fill: var(--red); opacity: 0.08; }
+.spec-base { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 3; }
+.spec-tip { font-size: 10.5px; color: var(--ink-3); min-height: 16px; margin-top: 2px; }
+.spec-figs { margin-top: 10px; }
+.figs small.specf-lots { white-space: normal; display: block; font-size: 10px; line-height: 1.4; }
+.figs .lead.good dd { color: var(--green); }
+.spec-note { font-size: 12px; line-height: 1.5; color: var(--ink-2); margin: 10px 0 6px; }
+.spec-sql { font-size: 10.5px; line-height: 1.5; background: var(--paper); border: 1px solid var(--rule); padding: 8px 10px; margin-top: 5px; overflow-x: auto; color: var(--ink-2); white-space: pre; }
+
+/* Ticket triage (support drawer) */
+.case { cursor: pointer; }
+.case:hover h4 { text-decoration: underline; text-underline-offset: 2px; }
+.tri-hint { display: block; font-size: 10.5px; color: var(--ink-3); margin-top: 5px; }
+.case:hover .tri-hint { color: var(--ink); }
+.tri { cursor: default; margin-top: 10px; border: 1px solid var(--rule); background: var(--paper); padding: 10px 12px; }
+.tri-match { font-size: 12px; font-weight: 600; padding-bottom: 7px; border-bottom: 1px solid var(--rule-2); }
+.tri-match.bad { color: var(--red); }
+.tri-match.warn { color: var(--amber-ink); }
+.tri-match span { margin-left: 4px; }
+.tri-trace { list-style: none; padding: 0; margin: 8px 0; font-size: 10.5px; color: var(--ink-2); line-height: 1.6; }
+.tri-trace li::before { content: '→ '; color: var(--ink-3); }
+.tri-note { font-size: 11.5px; color: var(--amber-ink); margin-bottom: 8px; line-height: 1.45; }
+.tri-figs { display: grid; gap: 6px; margin: 4px 0 10px; }
+.tri-figs div { display: grid; grid-template-columns: 116px 1fr; gap: 8px; font-size: 12px; }
+.tri-figs dt { color: var(--ink-3); }
+.tri-figs dd { color: var(--ink); }
+.tri-figs small { display: block; color: var(--ink-3); font-size: 11px; }
+.tri-reply { border-top: 1px solid var(--rule-2); padding-top: 8px; margin-bottom: 6px; }
+.tri-reply header { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--ink-3); margin-bottom: 6px; }
+.tri-reply p { font-size: 12px; line-height: 1.55; color: var(--ink); border-left: 2px solid var(--ink); padding-left: 10px; }
+
 @media (max-width: 1500px) {
   .top-site span { display: none; }
   .rp-body { grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; }

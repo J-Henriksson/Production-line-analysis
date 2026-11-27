@@ -56,6 +56,26 @@ export interface Scenario {
   impact: { wip: number; field: number; exposure: number; window: string };
   actions: { label: string; detail: string; owner: string }[];
   chat: { q: string; a: string; cites: string[] };
+  /** A finding about the specification itself: what the data says the limit should be. */
+  spec?: SpecFinding;
+}
+
+/** Failure rate downstream, binned by an incoming measurement, against its spec limits. */
+export interface SpecFinding {
+  measure: string;
+  unit: string;
+  failure: string; // what is failing downstream
+  current: { lo: number; hi: number; label: string };
+  proposed: { lo: number; hi: number; label: string };
+  bins: { x: number; rate: number; units: number }[];
+  baseline: number; // failure rate across all units
+  lift: number; // how much more often units below the proposed limit fail
+  lotsRejected: string[]; // lots in the window the proposed limit would have rejected
+  lotsTotal: number;
+  window: string;
+  rejectCost: number; // SEK: seals that would have been sent back
+  avoided: number; // SEK: rework and field cost those lots caused
+  sql: string;
 }
 
 export const SCENARIOS: Scenario[] = [
@@ -118,7 +138,40 @@ export const SCENARIOS: Scenario[] = [
       { label: 'Re-test 412 WIP units on LT-1', detail: 'Est. 5.2 h of test capacity', owner: 'Test & Validation' },
       { label: 'Proactive service notice to 6 customers', detail: '1,180 units in field · seal kit swap', owner: 'Customer service' },
       { label: 'Draft 8D report + open SCAR with SUP-114', detail: 'D1–D4 pre-filled from evidence', owner: 'Quality engineering' },
+      { label: 'Raise incoming-QC lower limit to 69 Shore A', detail: 'Spec change proposal · see below', owner: 'Quality engineering' },
     ],
+    spec: {
+      measure: 'Seal hardness at incoming QC',
+      unit: 'Shore A',
+      failure: 'leak-test failure rate',
+      current: { lo: 67, hi: 73, label: '70 ± 3' },
+      proposed: { lo: 69, hi: 73, label: '69–73' },
+      bins: [
+        { x: 67, rate: 0.139, units: 410 },
+        { x: 68, rate: 0.118, units: 2_640 },
+        { x: 69, rate: 0.031, units: 11_900 },
+        { x: 70, rate: 0.025, units: 38_200 },
+        { x: 71, rate: 0.024, units: 29_800 },
+        { x: 72, rate: 0.026, units: 9_700 },
+        { x: 73, rate: 0.03, units: 1_350 },
+      ],
+      baseline: 0.029,
+      lift: 4.7,
+      lotsRejected: ['SL-2265', 'SL-2278', 'SL-2291'],
+      lotsTotal: 41,
+      window: '90 days',
+      rejectCost: 65_000,
+      avoided: 2_380_000,
+      sql: `SELECT floor(l.iqc_value)                  AS hardness_shore_a,
+       count(*)                                AS units,
+       avg((t.result = 'fail')::int)           AS leak_fail_rate
+FROM inspektor.mes.test_results t
+JOIN inspektor.mes.unit_components c USING (serial)
+JOIN inspektor.erp.supplier_lots   l ON l.lot = c.supplier_lot
+WHERE t.station = 'E1' AND c.component = 'shaft_seal'
+  AND t.ts >= current_date() - INTERVAL 90 DAYS
+GROUP BY 1 ORDER BY 1`,
+    },
     chat: {
       q: 'Why is Seal Press S3 flagged, and is it related to the leakage complaints?',
       a: 'Yes — with high confidence. Since 13:52 the S3 video model sees the shaft seal seated off-axis in about 23 % of cycles; normal is under 1 %. The onset lines up with the switch to seal lot SL-2291 from supplier SUP-114. Downstream, leak-test failures on units with that lot are 4.5× baseline. I traced the 17 leakage complaints from the last three weeks back through serial → batch → seal lot: 15 of them carry SUP-114 seals from the two previous deliveries, which were also at the soft end of the hardness spec. Recommended: quarantine SL-2291, switch S3 to lot SL-2304, and re-test the 412 units in WIP.',
