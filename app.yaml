@@ -1,0 +1,8 @@
+# Databricks App: start command and the resources it reads.
+# Add the resources on the app's page in Databricks with exactly these keys.
+command: ['node', 'server/index.js']
+env:
+  - name: GENIE_SPACE_ID
+    valueFrom: genie-space      # Genie space "Inspektor detective", permission Can run
+  - name: WAREHOUSE_ID
+    valueFrom: sql-warehouse    # SQL warehouse, permission Can use

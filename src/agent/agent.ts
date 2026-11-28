@@ -6,7 +6,9 @@
 //            space over the gold tables (Conversation API) and returns the answer, the SQL Genie
 //            wrote and the result rows. See docs in databricks-mvp-plan.md §5.4 and §6.
 //
-// Pick the backend with ?agent=genie (falls back to offline if the endpoint is not there).
+// Genie is the default on a Databricks App URL (*.databricksapps.com); elsewhere, such as GitHub
+// Pages, it is offline. ?agent=genie or ?agent=offline overrides either way. If the endpoint fails,
+// the answer falls back to offline and says so.
 
 import { offlineAnswer } from './offline';
 
@@ -35,7 +37,14 @@ export interface AgentContext {
   conversationId?: string;
 }
 
-const wanted = (): Backend => (new URLSearchParams(location.search).get('agent') === 'genie' ? 'genie' : 'offline');
+const wanted = (): Backend => {
+  const flag = new URLSearchParams(location.search).get('agent');
+  if (flag === 'genie' || flag === 'offline') return flag;
+  return location.hostname.endsWith('.databricksapps.com') ? 'genie' : 'offline';
+};
+
+/** Genie keeps the thread, so a follow-up like "and per shift?" has the earlier question as context. */
+let genieConversation: string | undefined;
 
 export const agentBackend = wanted;
 
@@ -65,9 +74,13 @@ async function askGenie(question: string, ctx: AgentContext): Promise<AgentReply
   const res = await fetch('/api/ask', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ question, incident: ctx.incident, conversationId: ctx.conversationId }),
+    body: JSON.stringify({ question, incident: ctx.incident, conversationId: ctx.conversationId ?? genieConversation }),
   });
-  if (!res.ok) throw new Error(`/api/ask returned ${res.status}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`/api/ask returned ${res.status}${err.error ? `: ${err.error}` : ''}`);
+  }
   const body = await res.json();
+  genieConversation = body.conversationId ?? genieConversation;
   return { text: body.text, sql: body.sql, table: body.table, sources: body.sources ?? [], backend: 'genie', next: body.next };
 }
