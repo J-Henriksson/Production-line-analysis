@@ -248,10 +248,13 @@ In the seal incident the cause is a seal lot that is 2 Shore A softer than usual
 The left rail lists these stops in order as they happen, and the same route is marked on the plant. The **Ripple** page puts the whole thing on one screen:
 
 <p align="center">
-<img src="docs/shots/ripple.jpg" width="100%" alt="Ripple page: plant seismograph with the flaw stepping from station to station, and the cost of stopping it at each stage" />
+<img src="docs/shots/ripple.jpg" width="100%" alt="Ripple page: timelines for the plant, each hall and each machine on one clock, the flaw stepping from lane to lane, and the cost of stopping it at each stage" />
 </p>
 
-- **Plant seismograph.** One row per machine in the order parts move through the plant, time running left to right. Red is the product drifting from its own normal; the thin line under it is the machine doing the same. A spreading flaw reads as a stain stepping down the page. A line joins the moments it landed at each station. To the right of *now*, hatching marks the stations that are exposed but not yet reached.
+- **Three sets of timelines, one clock.** The plant has two lanes: its quality index and the money at risk. Every hall has a lane that follows its worst machine. Every machine has a lane where red is the product drifting from its own normal and the thin line under it is the machine doing the same. A flaw starts in one machine lane, lifts its hall lane, then moves the plant lanes. A line joins the moments it landed at each machine, and each stop is numbered to match the list beside it.
+- **Zoom between them.** *Follow the flaw* opens each hall into its machines as the flaw reaches it. *Plant*, *Halls* and *Machines* show one tier at a time, and any hall opens or closes on a click. Moving the pointer across the chart reads every lane at that moment.
+- **What has not happened yet.** To the right of *now*: hatching on lanes that are exposed but not yet reached, an arrow where a breach is predicted, and the money at risk climbing to the full exposure if nothing is done.
+- **Replay.** Plays the incident back from the calm before it. Opening the page while a flaw is already travelling plays it once, quickly.
 - **The same flaw, four prices.** What it costs per unit to stop it at each stage: SEK 9 at the dock, SEK 140 at the press, SEK 620 at leak test, SEK 1,800 in the field. That is 200× between the first place it could be caught and the last.
 - **Where a flaw would spread furthest.** Every station ranked by how much of the plant sits downstream of it. The same thing is available on the map: hover any station to see what it feeds.
 
@@ -286,6 +289,17 @@ An alert says something is wrong. The detective says why, using data the plant a
 
 <p align="center">
 <img src="docs/shots/recovered.jpg" width="100%" alt="Plant view back to nominal after approval, with SEK 2.38M added to saved through quality control" />
+</p>
+
+**Report** puts the shift on paper. The page takes one reading of the plant and lays it out as A4 pages: the shift at a glance, then each incident with its route, its cost, its evidence and the actions waiting for a signature, then the machines to watch, the event log and where the numbers come from. **Download PDF** writes those same pages to a file. The PDF is built in the browser, with the fonts embedded and the text searchable, so nothing is sent anywhere to make it.
+
+<p align="center">
+<img src="docs/shots/report.jpg" width="100%" alt="Report page: the shift quality report shown as paper pages, with a contents list and a Download PDF button" />
+</p>
+
+<p align="center">
+<img src="docs/shots/report-pages.jpg" width="100%" alt="The four pages of the downloaded PDF: shift summary, the incident over two pages, and machines, events and sources" />
+<br/><sub>The downloaded file, page by page. A sample is in <a href="docs/sample-quality-report.pdf"><code>docs/sample-quality-report.pdf</code></a>.</sub>
 </p>
 
 ## Intended effect
@@ -394,10 +408,11 @@ npm run build      # static bundle in dist/
 2. **Watch Seal Press S3.** It gets a blue *breach predicted* chip, then turns red. Amber spreads downstream, and the route of the flaw is marked back to the supplier lot.
 3. **Read the rail.** The cause is a seal lot that passed incoming QC. Nothing was out of spec.
 4. **Scroll into Seal Press S3.** The camera plays on the machine: product in red, machine health normal, so the cause is the material. Click it for the full sheet and the **3D model**.
-5. **Ripple view.** The stain stepping down the page, then the price ladder: 200× between the dock and the field.
+5. **Ripple view.** The incident plays back on three sets of timelines: one machine, then its hall, then the plant's money at risk. Then the price ladder: 200× between the dock and the field.
 6. **Open case.** Walk through the evidence and the SEK 2.38M exposure, then **Approve**. S3 recovers and *Saved through quality control* jumps by the same amount.
 7. **Architecture.** The same flaw's path through the system, and the write-back after approval.
-8. **Compressed air (`4`).** A compressor filter clogs and five machines in Assembly drift together: the machine-side version of the same story.
+8. **Report.** The same shift as a PDF: download it and open the incident page with its signature line.
+9. **Compressed air (`4`).** A compressor filter clogs and five machines in Assembly drift together: the machine-side version of the same story.
 
 | Key | Action |
 |---|---|
@@ -422,11 +437,13 @@ URL flags: `?auto=0` opens with no scenario running; `?theme=light` or `?theme=d
 | [`src/data/architecture.ts`](src/data/architecture.ts) | Boxes, arrows and tables on the Architecture page |
 | [`src/sim/store.ts`](src/sim/store.ts) | Live plant state: product confidence, machine health, OEE, forecasts, downstream exposure |
 | [`src/sim/ripple.ts`](src/sim/ripple.ts) | Step states, routes along the conveyors, reach figures, money at risk |
+| [`src/sim/tape.ts`](src/sim/tape.ts) | The 20 minutes of history the Ripple page draws from: drift per machine, per hall and for the plant |
 | [`src/sim/money.ts`](src/sim/money.ts) | How SEK figures are written |
+| [`src/report/`](src/report) | The PDF report: what it says ([`data.ts`](src/report/data.ts)), how the pages are laid out ([`layout.ts`](src/report/layout.ts)), and the writer that turns them into a file ([`pdf.ts`](src/report/pdf.ts)) |
 | [`src/map/`](src/map) | The plant drawing, the camera and its four altitudes, the in-place machine camera |
 | [`src/video/CameraFeed.tsx`](src/video/CameraFeed.tsx) | Line camera and the overlay computed from its pixels |
 | [`src/video/StationTwin.tsx`](src/video/StationTwin.tsx), [`scenes.ts`](src/video/scenes.ts) | 3D station model and its work surface |
-| [`src/pages/`](src/pages) | Ripple and Architecture |
+| [`src/pages/`](src/pages) | Ripple, Architecture and Report |
 | [`src/panels/`](src/panels) | Rail, station panel, case file, customer signals |
 | [`src/styles.css`](src/styles.css) | The whole visual language; dark (default) and light are two token blocks at the top, the phone layout is one block at the bottom |
 

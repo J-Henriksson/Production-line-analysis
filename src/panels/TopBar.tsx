@@ -1,13 +1,14 @@
 import { ORG } from '../data/plant';
 import { fmtClock, useSim } from '../sim/store';
 import { useUI, type Page } from '../sim/ui';
-import { Mark } from '../components/Icon';
+import { Icon, Mark } from '../components/Icon';
 import { Scenarios } from './Scenarios';
 
 const NAV: { id: Page; label: string }[] = [
   { id: 'plant', label: 'Plant' },
   { id: 'ripple', label: 'Ripple' },
   { id: 'architecture', label: 'Architecture' },
+  { id: 'report', label: 'Report' },
 ];
 
 export function TopBar() {
@@ -41,13 +42,15 @@ export function TopBar() {
         <i className={theme} />{theme === 'light' ? 'Dark mode' : 'Light mode'}
       </button>
       <div className="top-pop">
-        <button className="btn solid" onClick={() => { const ui = useUI.getState(); ui.setPage('plant'); ui.setAgent(!ui.agentOpen); }} title="Ask the detective (A)">
-          Ask the detective
+        <button className="btn solid ask-btn" onClick={() => { const ui = useUI.getState(); ui.setPage('plant'); ui.setAgent(!ui.agentOpen); }} title="Ask the detective (A)" aria-label="Ask the detective">
+          <Icon name="search" size={12} />
+          <span>Ask the detective</span>
         </button>
       </div>
       <div className="top-pop">
-        <button className={`btn line ${scenariosOpen ? 'on' : ''}`} onClick={() => useUI.getState().setScenarios(!scenariosOpen)} title="Scenarios (D)">
-          Scenarios
+        <button className={`btn line scen-btn ${scenariosOpen ? 'on' : ''}`} onClick={() => useUI.getState().setScenarios(!scenariosOpen)} title="Scenarios (D)" aria-label="Scenarios">
+          <Icon name="play" size={12} />
+          <span>Scenarios</span>
         </button>
         <Scenarios />
       </div>

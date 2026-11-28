@@ -1,56 +1,153 @@
-// Ripple: one screen for the question "how far has this gone, and what will
-// it cost by the time it gets there?"
+// Ripple: one flaw at three altitudes.
 //
-// The chart is a plant seismograph. Every row is a camera station in process
-// order, time runs left to right, and ink appears only where a station has
-// drifted from its own normal. A flaw shows up as a stain that steps down
-// the page from station to station.
+// Three tiers of timelines share one clock. The plant has two lanes (its
+// quality index and the money at risk), every hall has one, every machine has
+// one. Colour appears only where something has left its own normal, so a flaw
+// reads as a stain that starts in one machine lane, lifts its hall lane and
+// then moves the plant. A hall opens into its machines in place, and the view
+// can follow the flaw, opening each hall as it is reached.
 
-import { useEffect, useRef } from 'react';
-import { HALLS, STATIONS, STATION_BY_ID, stationsOf } from '../data/plant';
+import { useEffect, useRef, useState } from 'react';
+import { CAMS, HALLS, HALL_BY_ID, STATIONS, STATION_BY_ID, stationsOf, type HallId } from '../data/plant';
 import { SCENARIO_BY_ID, type Scenario } from '../data/scenarios';
-import { HIST, TICK, TIME_SCALE, activeIncidents, nodeState, useSim } from '../sim/store';
-import { BLAST, STEP_LABEL, atRisk, isHit, plantReach, stepFrom, stepStates } from '../sim/ripple';
+import { TICK, TIME_SCALE, activeIncidents, hallSummary, nodeState, plantMin, useSim } from '../sim/store';
+import { BLAST, DRIFT, STEP_LABEL, isHit, plantReach, stepFrom, stepStates, type StepState } from '../sim/ripple';
+import { CAP, PQI_BAND, ageAt, at, fitSpan, machV, onTape, prodV, story, tape, tapeLen } from '../sim/tape';
+import { fmtSEK, sek as sekShort } from '../sim/money';
 import { selectStation } from '../map/dynamic';
 import { SOURCE } from '../panels/CaseFile';
-import { ReachStrip, fmtSEK } from '../panels/Rail';
+import { Icon } from '../components/Icon';
 import { useUI } from '../sim/ui';
+
+type Sim = ReturnType<typeof useSim.getState>;
 
 const ROW = 15;
 const GAP = 1;
-const HALL_GAP = 9;
-const MSTRIP = 4; // bottom of each row: the machine's own drift
-const FLOOR = 0.034; // drift smaller than this is treated as normal
-const FUTURE = 0.2; // share of the width given to what has not happened yet
+const MSTRIP = 4; // bottom of each machine lane: the machine's own drift
+const MARKS = 30; // room above the plant lanes for the numbered stops
+const TIER = 24; // between the plant lanes and the halls
+const AXIS = 26;
+const HALL_GAP = 5;
+const SEC_PER_MIN = 60 / TIME_SCALE; // sim seconds in one plant minute
 
-// row layout, shared by the labels and the canvas
-const ROWS: { id: string; y: number }[] = [];
-const BANDS: { hall: string; y: number; h: number }[] = [];
-{
-  let y = 0;
-  for (const h of HALLS) {
-    const list = stationsOf(h.id);
-    BANDS.push({ hall: h.id, y, h: list.length * (ROW + GAP) - GAP });
-    for (const s of list) {
-      ROWS.push({ id: s.id, y });
-      y += ROW + GAP;
-    }
-    y += HALL_GAP;
-  }
+type View = 'follow' | 'plant' | 'halls' | 'machines';
+const VIEWS: { id: View; label: string; hint: string }[] = [
+  { id: 'follow', label: 'Follow the flaw', hint: 'Each hall opens into its machines when the flaw reaches it' },
+  { id: 'plant', label: 'Plant', hint: 'The plant as a whole, halls as thin lanes' },
+  { id: 'halls', label: 'Halls', hint: 'One timeline per hall' },
+  { id: 'machines', label: 'Machines', hint: 'One timeline per machine' },
+];
+/** Lane heights at each altitude: a plant lane, then a hall lane. */
+const SHAPE: Record<View, { pk: number; hh: number }> = {
+  follow: { pk: 60, hh: 24 },
+  plant: { pk: 124, hh: 14 },
+  halls: { pk: 60, hh: 38 },
+  machines: { pk: 46, hh: 20 },
+};
+
+const HALL_ROWS = HALLS.map((h) => ({ id: h.id, list: stationsOf(h.id) }));
+const PQI_N = CAMS.reduce((a, d) => a + d.baseline, 0) / CAMS.length; // the index when nothing is wrong
+
+interface Box {
+  y: number;
+  h: number;
 }
-const CHART_H = ROWS[ROWS.length - 1].y + ROW;
-const ROW_Y = Object.fromEntries(ROWS.map((r) => [r.id, r.y]));
-const PAST_MIN = (HIST * TICK * TIME_SCALE) / 60;
+interface Lay {
+  H: number;
+  index: Box;
+  money: Box;
+  tierY: number;
+  halls: { id: HallId; y: number; h: number; open: number; rows: { id: string; y: number; h: number }[] }[];
+  axisY: number;
+}
+
+function layout(pk: number, hh: number, open: Record<HallId, number>): Lay {
+  let y = MARKS;
+  const index = { y, h: pk };
+  y += pk + 6;
+  const money = { y, h: pk };
+  y += pk;
+  const tierY = y;
+  y += TIER;
+  const halls = HALL_ROWS.map(({ id, list }) => {
+    const o = open[id];
+    const top = y;
+    y += hh + 3 * o;
+    const rows = list.map((d) => {
+      const r = { id: d.id, y, h: ROW * o };
+      y += (ROW + GAP) * o;
+      return r;
+    });
+    y += HALL_GAP + 5 * o;
+    return { id, y: top, h: hh, open: o, rows };
+  });
+  return { H: Math.ceil(y + AXIS), index, money, tierY, halls, axisY: Math.ceil(y) };
+}
+
+/** When a flaw first measurably landed in each hall. */
+function hallOnsets(s: Sim) {
+  const out = {} as Record<HallId, number | null>;
+  for (const { id, list } of HALL_ROWS) {
+    let t: number | null = null;
+    for (const d of list) {
+      const h = s.st[d.id].hitAt;
+      if (h != null && (t == null || h < t)) t = h;
+    }
+    out[id] = t;
+  }
+  return out;
+}
+
+type Over = Partial<Record<HallId, boolean>>;
+
+function wantOpen(view: View, over: Over, onsets: Record<HallId, number | null>, td: number) {
+  const out = {} as Record<HallId, number>;
+  for (const h of HALLS) {
+    const on = onsets[h.id];
+    const auto = view === 'machines' || (view === 'follow' && on != null && on <= td);
+    out[h.id] = (over[h.id] ?? auto) ? 1 : 0;
+  }
+  return out;
+}
+
+/** Incidents already played back on arrival, so coming back to the page does not play them again. */
+const played = new Set<string>();
+type Playing = false | 'arrival' | 'full';
+const storyKey = (st: NonNullable<ReturnType<typeof story>>) => st.list.map((i) => `${i.id}@${i.start}`).join();
+/** Arriving while a flaw has been travelling for a while: it is played back once, quickly, before going live. */
+function arrivalDue() {
+  const s = useSim.getState();
+  const st = story(s);
+  if (!st || s.t - st.start < 20 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+  return !played.has(storyKey(st));
+}
+
+const offNormal = (r: Sim['st'][string]) => r.status !== 'ok' || r.mstatus !== 'ok' || r.effect > DRIFT || r.meff > DRIFT;
+const fmtMin = (m: number) => (m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h${Math.round(m % 60) ? ` ${Math.round(m % 60)}` : ''}`);
 
 export function Ripple() {
   const incidents = useSim((s) => s.incidents);
   const st = useSim((s) => s.st);
   const support = useSim((s) => s.support);
+  const canPlay = useSim((s) => story(s) != null);
+  const [view, setView] = useState<View>('follow');
+  const [over, setOver] = useState<Over>({});
+  const [playing, setPlaying] = useState<Playing>(() => (arrivalDue() ? 'arrival' : false));
+  const [hot, setHot] = useState<string | null>(null);
   const open = activeIncidents(incidents);
   const withStates = open.map(({ sc, inc }) => ({ sc, inc, states: stepStates(sc, inc, st, support) }));
   const reach = plantReach(st, withStates);
-  const sek = withStates.reduce((a, { sc, states }) => a + atRisk(sc, states), 0);
   const calm = reach.hit === 0 && reach.exposed === 0;
+
+  useEffect(() => {
+    if (!canPlay) setPlaying(false);
+  }, [canPlay]);
+
+  // whatever is travelling now has been seen: coming back to the page will not play it again
+  useEffect(() => {
+    const st0 = story(useSim.getState());
+    if (st0) played.add(storyKey(st0));
+  }, [incidents]);
 
   return (
     <main className="page ripple-page">
@@ -58,24 +155,36 @@ export function Ripple() {
         <div className="pg-title">
           <h1>Ripple</h1>
           <p>
-            A flaw rarely stays where it starts. Each row is one machine, in the order parts move through the plant. Colour is the product drifting from its own normal; the thin line under it is the machine doing the same. A spreading problem reads as a stain stepping down the page.
+            One flaw on three sets of timelines that share a clock: the plant, each hall, each machine. Colour appears only where something has left its own normal, so a flaw shows up in one machine, lifts its hall, then moves the plant.
           </p>
         </div>
-        <div className="pg-reach">
-          <ReachStrip bare />
-          <dl className="pg-figs">
-            <div className={reach.hit ? 'bad' : ''}><dd>{reach.hit}</dd><dt>machines affected</dt></div>
-            <div className={reach.exposed ? 'warn' : ''}><dd>{reach.exposed}</dd><dt>exposed downstream</dt></div>
-            <div><dd>{reach.halls}<small>/{HALLS.length}</small></dd><dt>halls touched</dt></div>
-            <div className={sek ? 'bad' : ''}><dd>{sek ? fmtSEK(sek) : '0'}</dd><dt>SEK at risk now</dt></div>
-          </dl>
+        <div className="rp-ctl">
+          <div className="seg rp-seg">
+            {VIEWS.map((v) => (
+              <button
+                key={v.id}
+                className={view === v.id ? 'on' : ''}
+                title={v.hint}
+                onClick={() => {
+                  setView(v.id);
+                  setOver({});
+                }}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+          <button className={`btn line rp-play ${playing ? 'on' : ''}`} disabled={!canPlay} onClick={() => setPlaying(playing ? false : 'full')} title="Play the incident back from the calm before it">
+            <Icon name="play" size={12} />
+            {playing ? 'Stop' : 'Replay'}
+          </button>
         </div>
       </header>
 
       <div className="rp-body">
         <section className="seis">
           <header className="seis-h">
-            <h2>Plant seismograph</h2>
+            <h2>Plant, halls, machines</h2>
             <div className="seis-key">
               <span><i className="k-dev" />product drift</span>
               <span><i className="k-breach" />machine drift</span>
@@ -84,7 +193,15 @@ export function Ripple() {
               <span><i className="k-route" />route of the flaw</span>
             </div>
           </header>
-          <Seismograph />
+          <Timeline
+            view={view}
+            over={over}
+            toggle={(id, to) => setOver((o) => ({ ...o, [id]: to }))}
+            playing={playing}
+            onPlayed={() => setPlaying(false)}
+            hot={hot}
+            setHot={setHot}
+          />
         </section>
 
         <aside className="rp-side">
@@ -95,7 +212,7 @@ export function Ripple() {
             </section>
           )}
           {withStates.map(({ sc, states }) => (
-            <IncidentSide key={sc.id} sc={sc} states={states} />
+            <IncidentSide key={sc.id} sc={sc} states={states} hot={hot} setHot={setHot} />
           ))}
           <Blast />
         </aside>
@@ -106,29 +223,109 @@ export function Ripple() {
 
 // ---------------------------------------------------------------------------
 
-function Seismograph() {
+interface Anim {
+  pk: number;
+  hh: number;
+  open: Record<HallId, number>;
+  span: number; // sim seconds between the left edge and the now line
+  T1: number; // the sim time under the now line
+  lo: number; // bottom of the index scale
+  top: number; // top of the money scale
+  playT: number | null; // replay: the time the playhead is at
+  play: { t0: number; wait: number; dur: number; hold: number; from: number; to: number; span: number } | null;
+  hover: { x: number; y: number } | null;
+  marks: { x: number; y: number; key: string }[];
+  last: number;
+  tickAt: number;
+}
+
+interface TimelineProps {
+  view: View;
+  over: Over;
+  toggle: (id: HallId, to: boolean) => void;
+  playing: Playing;
+  onPlayed: () => void;
+  hot: string | null;
+  setHot: (k: string | null) => void;
+}
+
+function Timeline(props: TimelineProps) {
   const theme = useUI((s) => s.theme);
+  const st = useSim((s) => s.st);
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const st = useSim((s) => s.st);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const qiBox = useRef<HTMLDivElement>(null);
+  const qiRef = useRef<HTMLElement>(null);
+  const qiSub = useRef<HTMLElement>(null);
+  const sekBox = useRef<HTMLDivElement>(null);
+  const sekRef = useRef<HTMLElement>(null);
+  const sekSub = useRef<HTMLElement>(null);
+  const P = useRef(props);
+  P.current = props;
+
+  const anim = useRef<Anim | null>(null);
+  if (!anim.current) {
+    const s = useSim.getState();
+    anim.current = {
+      ...SHAPE[props.view],
+      open: wantOpen(props.view, props.over, hallOnsets(s), props.playing ? -Infinity : s.t),
+      span: fitSpan(s, story(s)),
+      T1: tape.t,
+      lo: PQI_N - 0.016,
+      top: 200_000,
+      playT: null,
+      play: null,
+      hover: null,
+      marks: [],
+      last: 0,
+      tickAt: 0,
+    };
+  }
+  const A = anim.current;
+  const [lay, setLay] = useState(() => layout(A.pk, A.hh, A.open));
+  const layRef = useRef(lay);
+  const api = useRef<{ kick: () => void; play: (quick: boolean) => void; stop: () => void } | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current!;
     const wrap = wrapRef.current!;
+    const tip = tipRef.current!;
     const ctx = canvas.getContext('2d')!;
-    const css = getComputedStyle(document.documentElement);
-    const C = (n: string) => css.getPropertyValue(n).trim();
-    const ink = C('--ink');
-    const red = C('--red');
-    const amber = C('--amber');
-    const blue = C('--blue');
-    const rule = C('--rule');
+    const MONO = "500 10px 'IBM Plex Mono', ui-monospace, monospace";
+    const SANS = "500 10.5px 'Archivo Variable', Archivo, system-ui, sans-serif";
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // colours are read from the page when drawing, so a theme switch is picked up on the next frame
+    let ink = '';
+    let ink3 = '';
+    let red = '';
+    let amberInk = '';
+    let blue = '';
+    let green = '';
+    let rule = '';
+    let onInk = '';
+    let onRed = '';
     let hatch: CanvasPattern | null = null;
-    {
+    let themed: string | undefined;
+    const colours = () => {
+      const key = document.documentElement.dataset.theme ?? '';
+      if (key === themed) return;
+      themed = key;
+      const css = getComputedStyle(document.documentElement);
+      const C = (n: string) => css.getPropertyValue(n).trim();
+      ink = C('--ink');
+      ink3 = C('--ink-3');
+      red = C('--red');
+      amberInk = C('--amber-ink');
+      blue = C('--blue');
+      green = C('--green');
+      rule = C('--rule');
+      onInk = C('--on-ink');
+      onRed = C('--on-red');
       const p = document.createElement('canvas');
       p.width = p.height = 6;
       const x = p.getContext('2d')!;
-      x.strokeStyle = amber;
+      x.strokeStyle = C('--amber');
       x.lineWidth = 1.6;
       x.beginPath();
       x.moveTo(-1, 7);
@@ -139,204 +336,825 @@ function Seismograph() {
       x.lineTo(10, 2);
       x.stroke();
       hatch = ctx.createPattern(p, 'repeat');
-    }
+    };
 
-    let W = 0;
-    const draw = () => {
+    const tx: number[] = [];
+    const tv: number[] = [];
+    let raf = 0;
+
+    /** Draws one frame. `k` is how far eased values move toward their targets. Returns true while something is still moving. */
+    const draw = (k: number): boolean => {
+      let busy = false;
+      const ease = (cur: number, tgt: number, eps: number) => {
+        const d = tgt - cur;
+        if (Math.abs(d) < eps) return tgt;
+        busy = true;
+        return cur + d * k;
+      };
       const s = useSim.getState();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = wrap.clientWidth;
-      if (!w) return;
-      if (w !== W) {
-        W = w;
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round((CHART_H + 26) * dpr);
-        canvas.style.height = `${CHART_H + 26}px`;
+      if (!w) return false;
+      colours();
+      const L = layRef.current;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.round(w * dpr);
+      const ch = Math.round(L.H * dpr);
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+        canvas.style.height = `${L.H}px`;
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, CHART_H + 26);
-      const nowX = Math.round(w * (1 - FUTURE));
-      const cell = nowX / HIST;
-      const pxPerMin = nowX / PAST_MIN;
+      ctx.clearRect(0, 0, w, L.H);
+      ctx.lineJoin = 'round';
 
-      for (const { id, y } of ROWS) {
-        const def = STATION_BY_ID[id];
-        const r = s.st[id];
-        // quiet track
-        ctx.fillStyle = ink;
-        ctx.globalAlpha = 0.07;
-        ctx.fillRect(0, y, nowX, ROW);
-        ctx.globalAlpha = 1;
-        // drift
-        const h = r.hist;
-        const off = HIST - h.length;
-        for (let j = 0; j < h.length; j++) {
-          // average three samples so camera noise does not read as drift
-          const dev = def.baseline - (h[j] + h[Math.max(0, j - 1)] + h[Math.min(h.length - 1, j + 1)]) / 3;
-          if (dev < FLOOR) continue;
-          const v = Math.min(1, (dev - FLOOR) / 0.18);
-          ctx.fillStyle = red;
-          ctx.globalAlpha = 0.14 + v * 0.86;
-          ctx.fillRect((off + j) * cell, y, cell + 0.6, ROW - MSTRIP);
+      const narrow = w < 430;
+      const G = narrow ? 30 : 42; // the gutter on the right holds each lane's reading
+      const pw = w - G;
+      const nowX = Math.round(pw * (narrow ? 0.87 : 0.82));
+      const now = tape.t;
+      const n = tapeLen();
+      const T1 = A.T1;
+      const span = A.span;
+      const X = (t: number) => nowX - ((T1 - t) / span) * nowX;
+      const live = A.playT == null;
+      const Td = A.playT ?? now;
+      const edgeT = live ? Math.min(now, T1) : Math.min(Td, now);
+      const edgeX = Math.max(0, Math.min(nowX, X(edgeT)));
+      const base = tape.count - 1;
+      const maxAge = Math.min(n - 1, Math.ceil((now - (T1 - span)) / TICK) + 1);
+      const minAge = Math.max(0, Math.min(n - 1, Math.floor((now - edgeT) / TICK)));
+      const pxPerMin = (nowX / span) * SEC_PER_MIN;
+      const stry = story(s);
+      const hot = P.current.hot;
+
+      // a heat strip: each sample is a cell, snapped to whole screen pixels so cells never overlap or leave seams
+      const snap = (x: number) => Math.round(x * dpr) / dpr;
+      const strip = (ser: Float32Array, norm: (v: number) => number, y: number, h: number, a0: number, a1: number, mul: number) => {
+        let pend = 0;
+        let xp = snap(X(now - (maxAge + 1) * TICK));
+        for (let a = maxAge; a >= minAge; a--) {
+          const v = norm(ser[(base - a) % CAP]);
+          if (v > pend) pend = v;
+          const x1 = Math.min(edgeX, snap(X(now - a * TICK)));
+          if (x1 <= xp) continue;
+          if (pend > 0 && x1 > 0) {
+            const x0 = Math.max(0, xp);
+            ctx.globalAlpha = (a0 + pend * (a1 - a0)) * mul;
+            ctx.fillRect(x0, y, x1 - x0, h);
+          }
+          pend = 0;
+          xp = x1;
         }
-        // the machine's own drift, in ink along the bottom of the row
-        const hh = r.hHist;
-        const hoff = HIST - hh.length;
-        ctx.fillStyle = ink;
-        for (let j = 0; j < hh.length; j++) {
-          const dev = def.health - hh[j];
-          if (dev < 0.03) continue;
-          ctx.globalAlpha = Math.min(1, 0.25 + ((dev - 0.03) / 0.16) * 0.75);
-          ctx.fillRect((hoff + j) * cell, y + ROW - MSTRIP, cell + 0.6, MSTRIP);
-        }
         ctx.globalAlpha = 1;
-        // what has not happened yet
+      };
+      // a line: one point per pixel at most. mode 1 keeps the highest value in a pixel, 0 the latest
+      const trace = (ser: Float32Array, mode: 0 | 1) => {
+        tx.length = 0;
+        tv.length = 0;
+        let px = -1e9;
+        for (let a = maxAge; a >= minAge; a--) {
+          const x = Math.min(edgeX, X(now - a * TICK));
+          const v = ser[(base - a) % CAP];
+          if (x - px < 1 && tx.length) {
+            const i = tv.length - 1;
+            tv[i] = mode ? Math.max(tv[i], v) : v;
+            continue;
+          }
+          tx.push(x);
+          tv.push(v);
+          px = x;
+        }
+      };
+      const track = (b: Box, a = 1) => {
+        ctx.fillStyle = ink;
+        ctx.globalAlpha = 0.06 * a;
+        ctx.fillRect(0, b.y, nowX, b.h);
+        ctx.globalAlpha = 0.028 * a;
+        ctx.fillRect(nowX + 1, b.y, pw - nowX - 1, b.h);
+        ctx.globalAlpha = 1;
+      };
+      // right of the now line: what has not happened yet
+      const ahead = (b: Box, kind: 'breach' | 'expo' | null, forecast: number | null, a = 1) => {
+        if (!live) return;
         const fx = nowX + 1;
-        const fw = w - fx;
-        if (r.status === 'alert' || r.mstatus === 'fault') {
+        const fw = pw - fx;
+        if (kind === 'breach') {
           ctx.fillStyle = red;
-          ctx.globalAlpha = 0.16;
-          ctx.fillRect(fx, y, fw, ROW);
-          ctx.globalAlpha = 1;
-        } else if (r.risk && hatch) {
+          ctx.globalAlpha = 0.16 * a;
+          ctx.fillRect(fx, b.y, fw, b.h);
+        } else if (kind === 'expo' && hatch) {
           ctx.fillStyle = hatch;
-          ctx.globalAlpha = 0.6;
-          ctx.fillRect(fx, y, fw, ROW);
-          ctx.globalAlpha = 1;
-        } else {
-          ctx.fillStyle = ink;
-          ctx.globalAlpha = 0.03;
-          ctx.fillRect(fx, y, fw, ROW);
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = 0.6 * a;
+          ctx.fillRect(fx, b.y, fw, b.h);
         }
-        if (r.forecast != null) {
-          const x = Math.min(w - 4, nowX + r.forecast * pxPerMin);
+        ctx.globalAlpha = a;
+        if (forecast != null && b.h > 6) {
+          const x = Math.min(pw - 6, nowX + forecast * pxPerMin);
+          const my = b.y + b.h / 2;
+          const r = Math.min(5.5, b.h / 2 - 1);
           ctx.fillStyle = blue;
-          ctx.fillRect(nowX + 1, y + ROW / 2 - 0.75, x - nowX - 1, 1.5);
+          ctx.fillRect(fx, my - 0.75, x - fx, 1.5);
           ctx.beginPath();
-          ctx.moveTo(x, y + 2);
-          ctx.lineTo(x + 5, y + ROW / 2);
-          ctx.lineTo(x, y + ROW - 2);
+          ctx.moveTo(x, my - r);
+          ctx.lineTo(x + 5, my);
+          ctx.lineTo(x, my + r);
           ctx.closePath();
           ctx.fill();
         }
+        ctx.globalAlpha = 1;
+      };
+      const reading = (text: string, b: Box, color: string, a = 1) => {
+        ctx.font = MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color;
+        ctx.globalAlpha = a;
+        ctx.fillText(text, pw + 6, b.y + b.h / 2 + 0.5);
+        ctx.globalAlpha = 1;
+      };
+
+      // the pointer: which moment, which lane
+      let hoverT: number | null = null;
+      const hv = A.hover;
+      if (hv && hv.x >= 0 && hv.x <= edgeX + 1 && hv.y > MARKS - 4 && hv.y < L.axisY) hoverT = Math.min(now, T1 - ((nowX - hv.x) / nowX) * span);
+      const av = hoverT != null ? ageAt(hoverT) : live ? 0 : ageAt(Td); // the sample the readings show
+      const scrub = hoverT != null || !live;
+
+      // ---- plant: quality index
+      {
+        const b = L.index;
+        track(b);
+        trace(tape.pqi, 0);
+        let lo = Infinity;
+        for (const v of tv) if (v < lo) lo = v;
+        A.lo = ease(A.lo, Math.min(PQI_N - 0.016, lo - 0.004), 0.0002);
+        const hi = PQI_N + 0.008;
+        const Y = (v: number) => b.y + 5 + ((hi - v) / (hi - A.lo)) * (b.h - 10);
+        const yn = Y(PQI_N);
+        // its normal: a band the index wanders inside when nothing is wrong
+        const yb = Math.round(Y(PQI_N - PQI_BAND));
+        const yt = Math.round(Y(PQI_N + PQI_BAND));
+        ctx.fillStyle = ink;
+        ctx.globalAlpha = 0.07;
+        ctx.fillRect(0, yt, pw, yb - yt);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = ink3;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, yb + 0.5);
+        ctx.lineTo(pw, yb + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (tx.length > 1) {
+          const e = tx.length - 1;
+          ctx.fillStyle = red;
+          ctx.globalAlpha = 0.3;
+          ctx.beginPath();
+          ctx.moveTo(tx[0], yb);
+          for (let i = 0; i <= e; i++) ctx.lineTo(tx[i], Math.max(yb, Y(tv[i])));
+          ctx.lineTo(tx[e], yb);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          for (let i = 0; i <= e; i++) (i ? ctx.lineTo(tx[i], Y(tv[i])) : ctx.moveTo(tx[i], Y(tv[i])));
+          ctx.stroke();
+          ctx.fillStyle = ink;
+          ctx.beginPath();
+          ctx.arc(tx[e], Y(tv[e]), 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        reading((PQI_N * 100).toFixed(1), { y: yn - 5, h: 10 }, ink3);
       }
 
-      // route of each flaw: onset to onset
-      const tx = (t: number) => nowX - ((s.t - t) / (HIST * TICK)) * nowX;
-      for (const inc of Object.values(s.incidents)) {
-        if (inc.resolvedAt != null) continue;
-        const sc = SCENARIO_BY_ID[inc.id];
-        if (!sc) continue;
-        ctx.strokeStyle = ink;
-        ctx.fillStyle = ink;
-        ctx.lineWidth = 1.4;
-        sc.steps.forEach((step, i) => {
-          const to = s.st[step.node];
-          if (!to || to.hitAt == null) return;
-          const x1 = tx(to.hitAt);
-          const y1 = ROW_Y[step.node] + ROW / 2;
-          const fromId = stepFrom(sc, i);
-          const from = fromId ? s.st[fromId] : null;
-          if (from && from.hitAt != null && fromId) {
-            const x0 = tx(from.hitAt);
-            const y0 = ROW_Y[fromId] + ROW / 2;
-            if (x1 > 0) {
-              ctx.beginPath();
-              ctx.moveTo(Math.max(0, x0), x0 < 0 ? y0 + ((y1 - y0) * (0 - x0)) / (x1 - x0 || 1) : y0);
-              ctx.lineTo(x1, y1);
-              ctx.stroke();
+      // ---- plant: money at risk
+      let sekNow = 0;
+      {
+        const b = L.money;
+        track(b);
+        trace(tape.sek, 1);
+        let mx = 0;
+        for (const v of tv) if (v > mx) mx = v;
+        let expo = 0;
+        if (stry) for (const inc of stry.list) if (inc.resolvedAt == null) expo += SCENARIO_BY_ID[inc.id].impact.exposure;
+        A.top = ease(A.top, Math.max(expo, mx, 200_000) * 1.12, 400);
+        const y0 = b.y + b.h;
+        const Y = (v: number) => y0 - 1 - (v / A.top) * (b.h - 9);
+        const e = tx.length - 1;
+        if (e > 0) {
+          ctx.fillStyle = red;
+          ctx.globalAlpha = 0.26;
+          ctx.beginPath();
+          ctx.moveTo(tx[0], y0);
+          for (let i = 0; i <= e; i++) ctx.lineTo(tx[i], tv[i] > 0 ? Y(tv[i]) : y0);
+          ctx.lineTo(tx[e], y0);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = red;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          let pen = false;
+          for (let i = 0; i <= e; i++) {
+            if (tv[i] <= 0) {
+              pen = false;
+              continue;
+            }
+            if (!pen) {
+              ctx.moveTo(tx[Math.max(0, i - 1)], i ? y0 - 1 : Y(tv[i]));
+              pen = true;
+            }
+            ctx.lineTo(tx[i], Y(tv[i]));
+          }
+          ctx.stroke();
+          sekNow = tv[e];
+          if (sekNow > 0) {
+            ctx.fillStyle = red;
+            ctx.beginPath();
+            ctx.arc(tx[e], Y(sekNow), 2.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        if (expo > 0) {
+          // the full exposure: where the line ends up if nothing is done
+          const ye = Y(expo);
+          reading(sekShort(expo), { y: ye - 5, h: 10 }, ink3);
+          ctx.fillStyle = rule;
+          ctx.fillRect(pw - 3, Math.round(ye), 3, 1);
+          if (live && expo > sekNow * 1.02) {
+            ctx.strokeStyle = red;
+            ctx.lineWidth = 1.4;
+            ctx.globalAlpha = 0.75;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(nowX + 2, Y(sekNow));
+            ctx.lineTo(pw - 4, ye);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.globalAlpha = 1;
+            if (b.h > 40) {
+              ctx.font = SANS;
+              ctx.textAlign = 'right';
+              ctx.textBaseline = 'alphabetic';
+              ctx.fillStyle = red;
+              ctx.fillText(narrow ? 'if left' : 'if nothing is done', pw - 5, y0 - 5);
             }
           }
-          if (x1 >= 0) {
-            ctx.beginPath();
-            ctx.arc(x1, y1, 3.6, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = C('--on-ink');
-            ctx.beginPath();
-            ctx.arc(x1, y1, 1.4, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = ink;
+        }
+      }
+
+      // ---- halls, and their machines where a hall is open
+      const nodeY: Record<string, number> = {};
+      for (const hl of L.halls) {
+        const sum = hallSummary(hl.id, s.st);
+        track(hl);
+        trace(tape.hall[hl.id], 1);
+        const e = tx.length - 1;
+        if (e > 0) {
+          const y0 = hl.y + hl.h;
+          const Y = (v: number) => y0 - 2 - v * (hl.h - 4);
+          ctx.fillStyle = red;
+          ctx.globalAlpha = 0.3;
+          ctx.beginPath();
+          ctx.moveTo(tx[0], y0);
+          for (let i = 0; i <= e; i++) ctx.lineTo(tx[i], tv[i] > 0 ? Y(tv[i]) : y0);
+          ctx.lineTo(tx[e], y0);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = red;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          let pen = false;
+          for (let i = 0; i <= e; i++) {
+            if (tv[i] <= 0) {
+              pen = false;
+              continue;
+            }
+            if (!pen) {
+              ctx.moveTo(tx[Math.max(0, i - 1)], i ? y0 : Y(tv[i]));
+              pen = true;
+            }
+            ctx.lineTo(tx[i], Y(tv[i]));
           }
-        });
+          ctx.stroke();
+        }
+        let fc: number | null = null;
+        for (const r of hl.rows) {
+          const f = s.st[r.id].forecast;
+          if (f != null && (fc == null || f < fc)) fc = f;
+        }
+        ahead(hl, sum.state === 'alert' ? 'breach' : sum.risks > 0 ? 'expo' : null, fc);
+        {
+          // the hall's reading: its quality index, or machine health where it has no cameras
+          let q = 0;
+          let cams = 0;
+          let hsum = 0;
+          for (const r of hl.rows) {
+            const def = STATION_BY_ID[r.id];
+            hsum += def.health - at(tape.mdev[r.id], av);
+            if (def.machineOnly) continue;
+            q += def.baseline - at(tape.dev[r.id], av);
+            cams++;
+          }
+          const off = at(tape.hall[hl.id], av) > 0;
+          const color = scrub ? (off ? red : ink3) : sum.state === 'alert' || sum.state === 'warn' ? red : ink3;
+          reading(cams ? (q / cams).toFixed(2) : `${((hsum / hl.rows.length) * 100).toFixed(0)}%`, hl, color);
+        }
+
+        for (const r of hl.rows) {
+          nodeY[r.id] = hl.y + hl.h / 2 + (r.y + r.h / 2 - hl.y - hl.h / 2) * hl.open;
+          if (hl.open < 0.03) continue;
+          const def = STATION_BY_ID[r.id];
+          const rt = s.st[r.id];
+          const o = hl.open;
+          const ms = MSTRIP * o;
+          track(r, o);
+          ctx.fillStyle = red;
+          strip(tape.dev[r.id], prodV, r.y, r.h - ms, 0.14, 1, o);
+          ctx.fillStyle = ink;
+          strip(tape.mdev[r.id], machV, r.y + r.h - ms, ms, 0.25, 1, o);
+          ahead(r, rt.status === 'alert' || rt.mstatus === 'fault' ? 'breach' : rt.risk ? 'expo' : null, rt.forecast, o);
+          if (o > 0.6) {
+            const p = at(tape.dev[r.id], av);
+            const m = at(tape.mdev[r.id], av);
+            const state = nodeState(rt);
+            const color = scrub ? (prodV(p) > 0 || machV(m) > 0 ? red : ink3) : state === 'alert' || state === 'warn' ? red : ink3;
+            reading(def.machineOnly ? `${((def.health - m) * 100).toFixed(0)}%` : (def.baseline - p).toFixed(2), r, color, (o - 0.6) / 0.4);
+          }
+        }
       }
 
-      // now line and time axis
-      ctx.fillStyle = ink;
-      ctx.fillRect(nowX, 0, 1, CHART_H + 5);
-      ctx.font = "500 10.5px 'IBM Plex Mono', ui-monospace, monospace";
+      // ---- the route of each flaw, onset to onset, and its numbered stops
+      A.marks.length = 0;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, pw, L.H);
+      ctx.clip();
+      const landed: { key: string; n: number; t: number; state: StepState; yTo: number; a: number }[] = [];
+      const coming: { key: string; n: number; state: StepState; a: number }[] = [];
+      // with several flaws on screen, pointing at one fades the others
+      const hotInc = hot ? hot.split(':')[0] : null;
+      if (stry) {
+        for (const inc of stry.list) {
+          const sc = SCENARIO_BY_ID[inc.id];
+          const states = stepStates(sc, inc, s.st, s.support);
+          const fade = hotInc && hotInc !== sc.id ? 0.22 : 1;
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = fade;
+          sc.steps.forEach((step, i) => {
+            const key = `${sc.id}:${i}`;
+            const to = s.st[step.node];
+            const t = step.node === 'SUP' ? inc.start : to ? to.hitAt : null;
+            if (t == null || t > Td) {
+              if (inc.resolvedAt == null) coming.push({ key, n: i + 1, state: states[i], a: fade });
+              return;
+            }
+            landed.push({ key, n: i + 1, t, state: states[i], yTo: to ? nodeY[step.node] : L.money.y + L.money.h, a: fade });
+            if (!to) return;
+            const fromId = stepFrom(sc, i);
+            const from = fromId ? s.st[fromId] : null;
+            if (!from || !fromId || from.hitAt == null || from.hitAt > Td) return;
+            const x0 = X(from.hitAt);
+            const x1 = X(t);
+            const y0 = nodeY[fromId];
+            const y1 = nodeY[step.node];
+            const mid = (x0 + x1) / 2;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.bezierCurveTo(mid, y0, mid, y1, x1, y1);
+            ctx.stroke();
+          });
+          ctx.globalAlpha = 1;
+        }
+      }
+      landed.sort((a, b) => a.t - b.t);
+      const MY = 11;
+      const box = (x: number, n: number, state: StepState, key: string, solid: boolean, a: number) => {
+        ctx.globalAlpha = a;
+        const col = state === 'cause' ? ink : state === 'exposed' ? amberInk : state === 'cleared' ? green : state === 'pending' ? ink3 : red;
+        ctx.font = "600 10px 'IBM Plex Mono', ui-monospace, monospace";
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (solid) {
+          ctx.fillStyle = col;
+          ctx.fillRect(x - 7.5, MY - 7.5, 15, 15);
+          ctx.fillStyle = state === 'cause' ? onInk : onRed;
+        } else {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x - 7, MY - 7, 14, 14);
+          ctx.fillStyle = col;
+        }
+        ctx.fillText(String(n), x, MY + 0.5);
+        ctx.globalAlpha = 1;
+        if (hot === key) {
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x - 10, MY - 10, 20, 20);
+        }
+        A.marks.push({ x, y: MY, key });
+      };
+      let free = -1e9;
+      for (const m of landed) {
+        const x = X(m.t);
+        if (x < -4) continue;
+        const bx = Math.max(x, free, 8);
+        free = bx + 17;
+        // a leader from the stop down to the lane it landed in
+        ctx.strokeStyle = ink;
+        ctx.globalAlpha = hot === m.key ? 0.95 : 0.34 * m.a;
+        ctx.lineWidth = 1;
+        if (hot !== m.key) ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(bx, MY + 8);
+        ctx.lineTo(Math.round(x) + 0.5, MARKS - 4);
+        ctx.lineTo(Math.round(x) + 0.5, m.yTo);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        if (m.yTo > L.tierY && m.a === 1) {
+          ctx.fillStyle = ink;
+          ctx.beginPath();
+          ctx.arc(x, m.yTo, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = onInk;
+          ctx.beginPath();
+          ctx.arc(x, m.yTo, 1.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        box(bx, m.n, m.state, m.key, true, m.a);
+      }
+      if (live) {
+        let x = Math.max(nowX + 16, free);
+        for (const m of coming) {
+          if (x > pw - 9) break;
+          box(x, m.n, m.state, m.key, false, m.a);
+          x += 19;
+        }
+      }
+      ctx.restore();
+
+      // ---- the clock: now line, playhead, axis
+      const axis = L.axisY;
+      ctx.font = MONO;
       ctx.textBaseline = 'top';
-      ctx.fillStyle = C('--ink-3');
-      for (let m = 5; m < PAST_MIN; m += 5) {
-        const x = nowX - m * pxPerMin;
-        ctx.fillStyle = rule;
-        ctx.fillRect(Math.round(x), CHART_H + 2, 1, 4);
-        ctx.fillStyle = C('--ink-3');
-        ctx.textAlign = 'center';
-        ctx.fillText(`−${m} min`, x, CHART_H + 10);
-      }
-      for (let m = 5; nowX + m * pxPerMin < w - 16; m += 5) {
-        const x = nowX + m * pxPerMin;
-        ctx.fillStyle = rule;
-        ctx.fillRect(Math.round(x), CHART_H + 2, 1, 4);
-        ctx.fillStyle = C('--ink-3');
-        ctx.textAlign = 'center';
-        ctx.fillText(`+${m}`, x, CHART_H + 10);
-      }
-      ctx.fillStyle = ink;
       ctx.textAlign = 'center';
-      ctx.fillText('now', nowX, CHART_H + 10);
+      const steps = [1, 2, 5, 10, 15, 30, 60, 120, 240];
+      const stepMin = steps.find((m) => m * pxPerMin >= (narrow ? 52 : 68)) ?? 240;
+      const xNow = live && Math.abs(now - T1) < 1.5 ? nowX : X(now);
+      // labels step aside for the time shown under the playhead or the pointer
+      const pillAt = !live ? X(Td) : hoverT != null && hv ? hv.x : null;
+      const clear = (x: number) => pillAt == null || Math.abs(x - pillAt) > 58;
+      for (let m = stepMin; ; m += stepMin) {
+        const x = xNow - m * pxPerMin;
+        if (x < 16) break;
+        if (x > pw - 16) continue;
+        ctx.fillStyle = rule;
+        ctx.fillRect(Math.round(x), axis + 2, 1, 4);
+        ctx.fillStyle = ink3;
+        if (clear(x)) ctx.fillText(`−${fmtMin(m)}`, x, axis + 10);
+      }
+      if (live) {
+        for (let m = stepMin; xNow + m * pxPerMin < pw - 14; m += stepMin) {
+          const x = xNow + m * pxPerMin;
+          ctx.fillStyle = rule;
+          ctx.fillRect(Math.round(x), axis + 2, 1, 4);
+          ctx.fillStyle = ink3;
+          ctx.fillText(`+${m < 60 ? m : fmtMin(m)}`, x, axis + 10);
+        }
+      }
+      if (xNow <= pw) {
+        ctx.fillStyle = ink;
+        ctx.globalAlpha = live ? 1 : 0.4;
+        ctx.fillRect(Math.round(xNow), MARKS - 6, 1, axis + 5 - MARKS + 6);
+        if (clear(xNow)) ctx.fillText('now', xNow, axis + 10);
+        ctx.globalAlpha = 1;
+      }
+      const pill = (x: number, text: string) => {
+        ctx.font = MONO;
+        const tw = ctx.measureText(text).width + 10;
+        const px = Math.max(0, Math.min(pw - tw, x - tw / 2));
+        ctx.fillStyle = ink;
+        ctx.fillRect(px, axis + 7, tw, 15);
+        ctx.fillStyle = onInk;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, px + 5, axis + 15);
+      };
+      const ago = (t: number) => {
+        const m = plantMin(now - t);
+        return m < 0.5 ? 'now' : `−${fmtMin(m)}`;
+      };
+      if (!live) {
+        const x = X(Td);
+        ctx.fillStyle = ink;
+        ctx.fillRect(Math.round(x) - 0.5, MARKS - 6, 2, axis + 5 - MARKS + 6);
+        pill(x, ago(Td));
+      }
+
+      // ---- the pointer: a line through every lane, and what it is over
+      let tipOn = false;
+      const mark = hv ? A.marks.find((m) => Math.abs(m.x - hv.x) <= 9 && Math.abs(m.y - hv.y) <= 10) : undefined;
+      if (hv && mark) {
+        const [id, i] = mark.key.split(':');
+        const step = SCENARIO_BY_ID[id].steps[Number(i)];
+        setTip(tip, `${Number(i) + 1} · ${step.title}`, step.lag, step.what, '');
+        tipOn = true;
+      } else if (hv && hoverT != null) {
+        ctx.fillStyle = ink;
+        ctx.globalAlpha = 0.55;
+        ctx.fillRect(Math.round(hv.x), MARKS - 6, 1, axis + 5 - MARKS + 6);
+        ctx.globalAlpha = 1;
+        pill(hv.x, ago(hoverT));
+        const lane = laneAt(L, hv.y);
+        const when = plantMin(now - hoverT) < 0.5 ? 'now' : `${fmtMin(plantMin(now - hoverT))} ago`;
+        if (lane?.kind === 'index') setTip(tip, 'Plant quality index', (at(tape.pqi, av) * 100).toFixed(1), `Normal is ${(PQI_N * 100).toFixed(1)}.`, when);
+        else if (lane?.kind === 'money') {
+          const hit = at(tape.hit, av);
+          setTip(tip, 'At risk', `SEK ${fmtSEK(at(tape.sek, av))}`, hit ? `${hit} machine${hit === 1 ? '' : 's'} off their normal.` : 'Every machine inside its normal.', when);
+        } else if (lane?.kind === 'hall') {
+          const h = HALL_BY_ID[lane.id as HallId];
+          const off = at(tape.hallN[h.id], av);
+          const total = stationsOf(h.id).length;
+          setTip(tip, `Hall ${h.id} · ${h.name}`, `${off} of ${total}`, off ? 'machines off their normal. The lane follows the worst of them.' : 'machines off their normal.', when);
+        } else if (lane?.kind === 'station') {
+          const def = STATION_BY_ID[lane.id];
+          const p = at(tape.dev[def.id], av);
+          const m = at(tape.mdev[def.id], av);
+          const health = `Machine health ${((def.health - m) * 100).toFixed(0)} %.`;
+          if (def.machineOnly) setTip(tip, def.name, `${((def.health - m) * 100).toFixed(0)} %`, `Machine health. Normal is ${(def.health * 100).toFixed(0)} %.`, when);
+          else setTip(tip, def.name, (def.baseline - p).toFixed(2), `Product confidence. Normal is ${def.baseline.toFixed(2)}. ${health}`, when);
+        }
+        tipOn = lane != null;
+      }
+      if (tipOn && hv) {
+        tip.style.display = 'block';
+        const tw = tip.offsetWidth;
+        const th = tip.offsetHeight;
+        tip.style.left = `${hv.x + 14 + tw > w ? Math.max(0, hv.x - 12 - tw) : hv.x + 14}px`;
+        tip.style.top = `${hv.y + 18 + th > L.H ? hv.y - 10 - th : hv.y + 18}px`;
+      } else tip.style.display = 'none';
+      const over = hv ? laneAt(L, hv.y) : null;
+      wrap.style.cursor = over && (over.kind === 'hall' || over.kind === 'station') && !mark ? 'pointer' : 'default';
+      const hotKey = mark ? mark.key : null;
+      if (hv && hotKey !== P.current.hot) P.current.setHot(hotKey);
+
+      // ---- the two plant figures, at the moment the readings show
+      const qi = at(tape.pqi, av) * 100;
+      const below = PQI_N * 100 - qi;
+      if (qiRef.current) qiRef.current.textContent = qi.toFixed(1);
+      const dip = below > PQI_BAND * 100 + 0.1;
+      if (qiSub.current) qiSub.current.textContent = dip ? `${below.toFixed(1)} below its normal` : 'inside its normal';
+      qiBox.current?.classList.toggle('bad', dip);
+      const sekAt = at(tape.sek, av);
+      if (sekRef.current) sekRef.current.textContent = fmtSEK(sekAt);
+      sekBox.current?.classList.toggle('bad', sekAt > 0);
+      if (sekSub.current) {
+        const hit = at(tape.hit, av);
+        if (scrub) sekSub.current.textContent = hit ? `${hit} machine${hit === 1 ? '' : 's'} hit` : 'nothing at risk';
+        else {
+          const openNow = activeIncidents(s.incidents).map(({ sc, inc }) => ({ sc, states: stepStates(sc, inc, s.st, s.support) }));
+          const reach = plantReach(s.st, openNow);
+          sekSub.current.textContent = reach.hit || reach.exposed ? `${reach.hit} hit · ${reach.exposed} exposed · ${reach.halls} halls` : 'nothing at risk';
+        }
+      }
+      return busy;
     };
 
-    draw();
-    const unsub = useSim.subscribe(draw);
-    const ro = new ResizeObserver(draw);
-    ro.observe(wrap);
-    return () => {
-      unsub();
-      ro.disconnect();
+    const frame = (ts: number) => {
+      raf = 0;
+      const s = useSim.getState();
+      const dt = A.last ? Math.min(64, ts - A.last) : 16;
+      A.last = ts;
+      const k = still ? 1 : 1 - Math.exp(-dt / 95);
+      let busy = false;
+      let moved = false;
+      const ease = (cur: number, tgt: number, eps: number) => {
+        const d = tgt - cur;
+        if (Math.abs(d) < eps) return tgt;
+        busy = true;
+        return cur + d * k;
+      };
+
+      if (A.play) {
+        const p = A.play;
+        const e = ts - p.t0;
+        if (e < p.wait) A.playT = p.from;
+        else if (e < p.wait + p.dur) A.playT = p.from + ((e - p.wait) / p.dur) * (p.to - p.from);
+        else if (e < p.wait + p.dur + p.hold) A.playT = p.to;
+        else {
+          A.play = null;
+          A.playT = null;
+          P.current.onPlayed();
+        }
+        busy = true;
+      }
+
+      const { view, over } = P.current;
+      const shape = SHAPE[view];
+      const want = wantOpen(view, over, hallOnsets(s), A.playT ?? s.t);
+      const pk = ease(A.pk, shape.pk, 0.3);
+      const hh = ease(A.hh, shape.hh, 0.3);
+      if (pk !== A.pk || hh !== A.hh) moved = true;
+      A.pk = pk;
+      A.hh = hh;
+      for (const h of HALLS) {
+        const o = ease(A.open[h.id], want[h.id], 0.008);
+        if (o !== A.open[h.id]) moved = true;
+        A.open[h.id] = o;
+      }
+      // the clock glides between ticks instead of stepping
+      const glide = s.running && !still ? Math.min(1, (ts - A.tickAt) / (TICK * 1000)) : 1;
+      A.span = ease(A.span, A.play ? A.play.span : fitSpan(s, story(s)), 0.25);
+      const t1 = A.play ? A.play.to : tape.t - TICK * (1 - glide);
+      // after a reset or a long pause the clock jumps rather than sweeping across the whole tape
+      A.T1 = Math.abs(t1 - A.T1) > A.span ? t1 : ease(A.T1, t1, 0.004);
+      if (glide < 1) busy = true;
+
+      if (moved) {
+        layRef.current = layout(A.pk, A.hh, A.open);
+        setLay(layRef.current);
+      }
+      if (draw(k)) busy = true;
+      if (busy) raf = requestAnimationFrame(frame);
+      else A.last = 0;
     };
-  }, [theme]);
+    const kick = () => {
+      if (!raf) raf = requestAnimationFrame(frame);
+    };
+
+    api.current = {
+      kick,
+      play: (quick) => {
+        const s = useSim.getState();
+        const st0 = story(s);
+        if (!st0) {
+          P.current.onPlayed();
+          return;
+        }
+        const oldest = tape.t - (tapeLen() - 1) * TICK;
+        const to = Math.min(tape.t, Math.max(st0.last + 16, st0.start + 30));
+        const from = Math.max(oldest, st0.start - Math.max(6, (to - st0.start) * 0.16));
+        const dur = quick ? 2800 : Math.max(4500, Math.min(9000, ((to - from) / 8) * 1000));
+        A.play = { t0: performance.now(), wait: quick ? 300 : 450, dur, hold: quick ? 500 : 1200, from, to, span: (to - from) * 1.03 };
+        A.playT = from;
+        if (quick) {
+          // on arrival the view starts on the incident instead of zooming to it
+          A.span = A.play.span;
+          A.T1 = to;
+        }
+        kick();
+      },
+      stop: () => {
+        if (!A.play) return;
+        A.play = null;
+        A.playT = null;
+        kick();
+      },
+    };
+
+    const offTape = onTape(() => {
+      A.tickAt = performance.now();
+      kick();
+    });
+    const ro = new ResizeObserver(kick);
+    ro.observe(wrap);
+    A.tickAt = performance.now() - TICK * 1000;
+    if (P.current.playing) api.current.play(P.current.playing === 'arrival');
+    draw(1);
+    kick();
+    return () => {
+      offTape();
+      ro.disconnect();
+      cancelAnimationFrame(raf);
+      api.current = null;
+    };
+  }, [A]);
+
+  useEffect(() => {
+    api.current?.kick();
+  }, [props.view, props.over, props.hot, theme]);
+
+  useEffect(() => {
+    if (!props.playing) api.current?.stop();
+    else if (!A.play) api.current?.play(props.playing === 'arrival');
+  }, [props.playing]);
+
+  const point = (e: React.PointerEvent) => {
+    const r = wrapRef.current!.getBoundingClientRect();
+    A.hover = { x: e.clientX - r.left, y: e.clientY - r.top };
+    api.current?.kick();
+  };
+  const leave = () => {
+    A.hover = null;
+    if (P.current.hot) props.setHot(null);
+    api.current?.kick();
+  };
+  const click = (e: React.MouseEvent) => {
+    const r = wrapRef.current!.getBoundingClientRect();
+    const lane = laneAt(layRef.current, e.clientY - r.top);
+    if (lane?.kind === 'hall') toggleHall(lane.id as HallId);
+    else if (lane?.kind === 'station') selectStation(lane.id);
+  };
+  const toggleHall = (id: HallId) => {
+    const s = useSim.getState();
+    const cur = wantOpen(props.view, props.over, hallOnsets(s), A.playT ?? s.t)[id] > 0;
+    props.toggle(id, !cur);
+  };
 
   return (
-    <div className="seis-grid" style={{ height: CHART_H + 26 }}>
-      <div className="seis-labels">
-        {BANDS.map((b) => (
-          <div key={b.hall} className="sb" style={{ top: b.y, height: b.h }}>
-            <b>{b.hall}</b>
-          </div>
-        ))}
-        {ROWS.map(({ id, y }) => {
-          const def = STATION_BY_ID[id];
-          const state = st[id].mstatus !== 'ok' && nodeState(st[id]) !== 'alert' ? 'warn' : nodeState(st[id]);
+    <div className={`tl v-${props.view}`} style={{ height: lay.H }}>
+      <div className="tl-labels">
+        <span className="tl-tag" style={{ top: 5 }}>Plant</span>
+        <div className="tl-fig" ref={qiBox} style={{ top: lay.index.y, height: lay.index.h }}>
+          <span>Quality index</span>
+          <b ref={qiRef} />
+          <small ref={qiSub} />
+        </div>
+        <div className="tl-fig" ref={sekBox} style={{ top: lay.money.y, height: lay.money.h }}>
+          <span>SEK at risk</span>
+          <b ref={sekRef} />
+          <small ref={sekSub} />
+        </div>
+        <span className="tl-tag" style={{ top: lay.tierY + 9 }}>Halls and their machines</span>
+        {lay.halls.map((hl) => {
+          const h = HALL_BY_ID[hl.id];
+          const sum = hallSummary(hl.id, st);
+          const off = hl.rows.filter((r) => offNormal(st[r.id])).length;
+          const last = hl.rows[hl.rows.length - 1];
           return (
-            <button key={id} className={`sl st-${state}`} style={{ top: y, height: ROW }} onClick={() => selectStation(id)} title="Open this station">
-              <span>{def.name}</span>
-            </button>
+            <div key={hl.id}>
+              <button
+                className={`hl st-${sum.state} ${hl.open > 0.5 ? 'open' : ''}`}
+                style={{ top: hl.y, height: hl.h }}
+                onClick={() => toggleHall(hl.id)}
+                aria-expanded={hl.open > 0.5}
+                title={hl.open > 0.5 ? 'Close this hall' : 'Open this hall into its machines'}
+              >
+                <i className="car" />
+                <b>{hl.id}</b>
+                <span>{h.short}</span>
+                {off > 0 && <em>{off}/{hl.rows.length}</em>}
+              </button>
+              {hl.open > 0.03 && <i className="hv" style={{ top: hl.y + hl.h, height: last.y + last.h - hl.y - hl.h }} />}
+              {hl.open > 0.03 &&
+                hl.rows.map((r) => {
+                  const rt = st[r.id];
+                  const state = rt.mstatus !== 'ok' && nodeState(rt) !== 'alert' ? 'warn' : nodeState(rt);
+                  return (
+                    <button
+                      key={r.id}
+                      className={`sl st-${state}`}
+                      style={{ top: r.y, height: r.h, lineHeight: `${r.h}px`, opacity: Math.max(0, (hl.open - 0.6) / 0.4) }}
+                      onClick={() => selectStation(r.id)}
+                      tabIndex={hl.open > 0.5 ? 0 : -1}
+                      title="Open this station"
+                    >
+                      <span>{STATION_BY_ID[r.id].name}</span>
+                    </button>
+                  );
+                })}
+            </div>
           );
         })}
       </div>
-      <div className="seis-plot" ref={wrapRef}>
+      <div className="tl-plot" ref={wrapRef} onPointerMove={point} onPointerDown={point} onPointerLeave={leave} onPointerCancel={leave} onClick={click}>
         <canvas ref={canvasRef} />
-      </div>
-      <div className="seis-vals mono">
-        {ROWS.map(({ id, y }) => {
-          const r = st[id];
-          const state = nodeState(r);
-          return (
-            <span key={id} className={`sv st-${state}`} style={{ top: y, height: ROW }}>
-              {STATION_BY_ID[id].machineOnly ? `${(r.health * 100).toFixed(0)}%` : r.conf.toFixed(2)}
-            </span>
-          );
-        })}
+        <div className="tl-tip" ref={tipRef}>
+          <div><b /><span className="mono" /></div>
+          <p />
+          <small className="mono" />
+        </div>
       </div>
     </div>
   );
 }
 
+function setTip(tip: HTMLElement, name: string, value: string, note: string, when: string) {
+  const [b, v] = tip.firstElementChild!.children;
+  b.textContent = name;
+  v.textContent = value;
+  tip.children[1].textContent = note;
+  tip.children[2].textContent = when;
+}
+
+function laneAt(L: Lay, y: number): { kind: 'index' | 'money' | 'hall' | 'station'; id: string } | null {
+  if (y >= L.index.y && y < L.index.y + L.index.h) return { kind: 'index', id: '' };
+  if (y >= L.money.y && y < L.money.y + L.money.h) return { kind: 'money', id: '' };
+  for (const hl of L.halls) {
+    if (y >= hl.y && y < hl.y + hl.h) return { kind: 'hall', id: hl.id };
+    if (hl.open < 0.5) continue;
+    for (const r of hl.rows) if (y >= r.y && y < r.y + r.h + GAP) return { kind: 'station', id: r.id };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 
-function IncidentSide({ sc, states }: { sc: Scenario; states: ReturnType<typeof stepStates> }) {
+function IncidentSide({ sc, states, hot, setHot }: { sc: Scenario; states: StepState[]; hot: string | null; setHot: (k: string | null) => void }) {
   const max = Math.max(...sc.ladder.map((r) => r.per));
   const first = sc.ladder[0];
   const last = sc.ladder[sc.ladder.length - 1];
@@ -379,21 +1197,30 @@ function IncidentSide({ sc, states }: { sc: Scenario; states: ReturnType<typeof 
           <h2>How it travels</h2>
         </header>
         <ol className="hops">
-          {sc.steps.map((step, i) => (
-            <li key={i} className={`cs-${states[i]}`} onClick={() => STATION_BY_ID[step.node] && selectStation(step.node)}>
-              <i className="hn">{i + 1}</i>
-              <div>
-                <div className="hp-top">
-                  <b>{step.title}</b>
-                  <span className="mono">{step.lag}</span>
+          {sc.steps.map((step, i) => {
+            const key = `${sc.id}:${i}`;
+            return (
+              <li
+                key={i}
+                className={`cs-${states[i]} ${hot === key ? 'hot' : ''}`}
+                onClick={() => STATION_BY_ID[step.node] && selectStation(step.node)}
+                onMouseEnter={() => setHot(key)}
+                onMouseLeave={() => setHot(null)}
+              >
+                <i className="hn">{i + 1}</i>
+                <div>
+                  <div className="hp-top">
+                    <b>{step.title}</b>
+                    <span className="mono">{step.lag}</span>
+                  </div>
+                  <p>{step.what}</p>
+                  <small>
+                    <em className={isHit(states[i]) ? 'hit' : ''}>{step.cause ? 'Cause' : STEP_LABEL[states[i]]}</em> · seen in {SOURCE[step.kind].toLowerCase()} data{step.units ? ` · ${step.units} suspect units here` : ''}
+                  </small>
                 </div>
-                <p>{step.what}</p>
-                <small>
-                  <em className={isHit(states[i]) ? 'hit' : ''}>{step.cause ? 'Cause' : STEP_LABEL[states[i]]}</em> · seen in {SOURCE[step.kind].toLowerCase()} data{step.units ? ` · ${step.units} suspect units here` : ''}
-                </small>
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ol>
       </section>
     </>

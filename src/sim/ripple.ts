@@ -24,7 +24,8 @@ export const STEP_LABEL: Record<StepState, string> = {
 
 export const isHit = (s: StepState) => s === 'cause' || s === 'breach' || s === 'degrading' || s === 'drift';
 
-const DRIFT = 0.015;
+/** A station counts as measurably off once a flaw has moved it this far. */
+export const DRIFT = 0.015;
 
 export function stepStates(sc: Scenario, inc: IncidentRT | undefined, st: Record<string, StationRT>, support: number): StepState[] {
   const resolved = inc?.resolvedAt != null;

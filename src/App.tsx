@@ -3,6 +3,7 @@ import { SCENARIOS } from './data/scenarios';
 import { PlantMap } from './map/PlantMap';
 import { camera } from './map/camera';
 import { Architecture } from './pages/Architecture';
+import { Report } from './pages/Report';
 import { Ripple } from './pages/Ripple';
 import { AgentDrawer } from './panels/AgentDrawer';
 import { CaseFile } from './panels/CaseFile';
@@ -85,6 +86,7 @@ export default function App() {
       </div>
       {page === 'ripple' && <Ripple />}
       {page === 'architecture' && <Architecture />}
+      {page === 'report' && <Report />}
       <CaseFile />
     </div>
   );

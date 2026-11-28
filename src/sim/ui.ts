@@ -9,7 +9,7 @@ export const LEVELS: { id: Level; label: string; hint: string }[] = [
   { id: 'floor', label: 'Line', hint: 'stations and conveyors' },
   { id: 'machine', label: 'Machine', hint: 'camera, product and components' },
 ];
-export type Page = 'plant' | 'ripple' | 'architecture';
+export type Page = 'plant' | 'ripple' | 'architecture' | 'report';
 /** A phone-sized window: one column, sheets cover the map. */
 export const isNarrow = () => window.matchMedia('(max-width: 760px)').matches;
 
@@ -25,7 +25,7 @@ const savedTheme = (): Theme => {
   }
 };
 
-const PAGES: Page[] = ['plant', 'ripple', 'architecture'];
+const PAGES: Page[] = ['plant', 'ripple', 'architecture', 'report'];
 export const pageFromHash = (): Page => {
   const h = location.hash.replace(/^#\/?/, '') as Page;
   return PAGES.includes(h) ? h : 'plant';

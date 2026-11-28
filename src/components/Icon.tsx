@@ -19,6 +19,7 @@ const P: Record<string, string> = {
   send: 'M2.5 8h10M8.5 4l4 4-4 4',
   doc: 'M4 2h5.5L12 4.5V14H4zM9.5 2v2.5H12M6 8h4M6 10.5h4',
   layers: 'M8 2.5l6 3-6 3-6-3zM2 8.5l6 3 6-3M2 11.5l6 3 6-3',
+  search: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9zM10.4 10.4l3.1 3.1',
 };
 
 export type IconName = keyof typeof P;
