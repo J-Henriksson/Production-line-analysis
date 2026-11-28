@@ -6,6 +6,8 @@ import { LEVELS, useUI, type Level } from '../sim/ui';
 import { sek } from '../sim/money';
 import { Icon } from '../components/Icon';
 import { Sparkline } from '../components/Sparkline';
+import { METHOD_BY_ID, TIER_BY_ID } from '../data/policy';
+import { methodOf, thrOf, usePolicy } from '../sim/policy';
 import { camera } from './camera';
 
 export const STATE_LABEL = { ok: 'Nominal', warn: 'Degrading', alert: 'Below threshold', risk: 'Exposed downstream' } as const;
@@ -194,7 +196,7 @@ function Tooltip() {
   const hover = useUI((s) => s.hover);
   const level = useUI((s) => s.level);
   const st = useSim((s) => s.st);
-  const thr = useSim((s) => s.threshold);
+  const plan = usePolicy();
   const incidents = useSim((s) => s.incidents);
   if (!hover || level === 'machine') return null;
   const def = STATION_BY_ID[hover.id];
@@ -202,6 +204,9 @@ function Tooltip() {
   const r = st[def.id];
   const state = nodeState(r);
   const o = oee(def, r);
+  const thr = thrOf(def.id, plan);
+  const method = METHOD_BY_ID[methodOf(def.id, plan)];
+  const watched = !def.machineOnly && method.id !== 'none';
   const inc = Object.values(incidents).find((i) => i.resolvedAt == null && SCENARIO_BY_ID[i.id].steps.some((x) => x.node === def.id));
   const feeds = [...DOWNSTREAM[def.id]].filter((n) => STATION_BY_ID[n]).length;
   const toField = DOWNSTREAM[def.id].has('CUST');
@@ -213,11 +218,17 @@ function Tooltip() {
         <span className="mono dim">{def.machineOnly ? def.code : camId(def)}</span>
       </div>
       <div className="tip-two">
-        {!def.machineOnly && (
+        {watched && (
           <div className="tip-p">
             <div className="tip-l">Product</div>
             <div className="tip-v mono">{r.conf.toFixed(3)}</div>
             <Sparkline data={r.hist.slice(-80)} threshold={thr} width={112} height={26} state={state} />
+          </div>
+        )}
+        {!def.machineOnly && !watched && (
+          <div className="tip-p">
+            <div className="tip-l">Product</div>
+            <div className="tip-v mono dim">not inspected</div>
           </div>
         )}
         <div className="tip-m">
@@ -226,6 +237,11 @@ function Tooltip() {
           <Sparkline data={r.hHist.slice(-80)} width={112} height={26} state={r.mstatus === 'ok' ? 'ok' : 'alert'} min={0.55} max={1} />
         </div>
       </div>
+      {!def.machineOnly && (
+        <div className="tip-reach">
+          <b>{method.label}</b>{watched && <> · alert below <b className="mono">{thr.toFixed(2)}</b></>} · {TIER_BY_ID[plan.plan[def.id].tier].label.toLowerCase()} station
+        </div>
+      )}
       {!def.machineOnly && (
         <div className="tip-reach">
           {def.gate ? 'Inspection gate. ' : ''}A part is worth <b>SEK {sek(def.value)}</b> here · <b>SEK {sek(r.lost)}</b> lost today

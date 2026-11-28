@@ -996,10 +996,78 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--rule); 
   .scen-btn .ic, .ask-btn .ic { display: block; }
 }
 
+/* Inspection plan ----------------------------------------------------------------------------- */
+.stn.unmon .prod { fill: none; stroke: var(--ink-3); stroke-width: 1.5; stroke-dasharray: 2 2; }
+.stn.unmon .mach { stroke-dasharray: 3 2; }
+.stn-label .k { font-size: 8.5px; font-weight: 600; letter-spacing: 0.04em; fill: var(--ink-3); }
+.unmon .stn-label .k { fill: var(--amber-ink); }
+.lnk { font-size: 11px; font-weight: 600; color: var(--ink-2); text-decoration: underline; text-underline-offset: 2px; }
+.lnk:hover { color: var(--ink); }
+
+.insp-row { display: flex; gap: 10px; align-items: flex-end; }
+.insp-row label, .pl-ass label { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.insp-row label.grow { flex: 1; }
+.insp-row span, .pl-ass span { font-size: 10.5px; color: var(--ink-2); white-space: nowrap; }
+.insp select, .insp input, .pl-t select, .pl-t input, .pl-ass input {
+  height: 26px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 2px; background: var(--paper);
+  color: var(--ink); font: inherit; font-size: 12px;
+}
+.insp input, .pl-t input { width: 64px; font-family: var(--mono); text-align: right; }
+.insp select:focus, .insp input:focus, .pl-t select:focus, .pl-t input:focus, .pl-ass input:focus { outline: 1.5px solid var(--ink); outline-offset: -1px; }
+.insp input:disabled, .pl-t input:disabled { opacity: 0.4; }
+.insp-note { font-size: 11.5px; color: var(--ink-3); line-height: 1.45; margin-top: 7px; }
+.insp-note b { color: var(--ink); }
+
+.plan-catch { margin-top: 12px; padding: 9px 11px; border-left: 3px solid var(--green); background: var(--paper); font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+.plan-catch.bad { border-left-color: var(--red); }
+.plan-catch b { color: var(--ink); font-weight: 650; }
+.plan-catch .lnk { margin-top: 4px; display: inline-block; }
+
+.policy .pg-figs { flex: none; }
+.pl-sec { padding-top: 22px; }
+.pl-bar { align-items: center; }
+.pl-bar .seg { margin: 0 0 0 14px; }
+.pl-origin { font-size: 11px; color: var(--ink-3); margin-right: 4px; }
+.pl-catches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.pl-card { border: 1px solid var(--rule); border-top: 3px solid var(--green); background: var(--paper); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 9px; }
+.pl-card.bad { border-top-color: var(--red); }
+.pl-card-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
+.pl-card-h span { font-size: 10.5px; color: var(--ink-3); }
+.pl-card p { font-size: 12px; line-height: 1.45; color: var(--ink-2); }
+.pl-card p b { color: var(--ink); font-weight: 650; }
+.pl-ladder { list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.pl-ladder li { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; padding: 3px 7px; color: var(--ink-3); border-left: 2px solid var(--rule-2); }
+.pl-ladder li.on { color: var(--ink); border-left-color: var(--green); background: var(--sheet); font-weight: 600; }
+.pl-ladder li.on.bad { border-left-color: var(--red); color: var(--red); }
+
+.pl-t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.pl-t th, .pl-t td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--rule-2); white-space: nowrap; }
+.pl-t thead th { font-size: 10.5px; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--ink); position: sticky; top: -22px; background: var(--sheet); z-index: 1; }
+.pl-t .num { text-align: right; }
+.pl-t .pl-hall th { padding-top: 14px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); border-bottom: 1px solid var(--rule); }
+.pl-t tr.off td { color: var(--ink-3); }
+.pl-t td.neg { color: var(--red); }
+.pl-st { font-weight: 600; text-align: left; }
+.pl-st:hover { text-decoration: underline; }
+.pl-st .mono { color: var(--ink-3); margin-right: 4px; font-weight: 500; }
+.pl-gate { margin-left: 6px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); border: 1px solid var(--rule); padding: 1px 4px; }
+.pl-tier.t-critical { border-color: var(--red); color: var(--red); font-weight: 600; }
+.pl-tier.t-low { color: var(--ink-3); }
+.pl-sugg { font-size: 11.5px; color: var(--blue); }
+.pl-sugg.same { color: var(--ink-3); }
+.pl-foot { font-size: 11.5px; color: var(--ink-3); line-height: 1.5; margin-top: 10px; max-width: 900px; }
+.pl-ass { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 18px; }
+.pl-ass input { font-family: var(--mono); }
+
 /* ---------------------------------------------------------------- phones
    One column. The map takes the screen, the rail becomes a panel under it that
    opens on tap, and sheets cover everything. */
+
 @media (max-width: 760px) {
+  .pl-catches { grid-template-columns: minmax(0, 1fr); }
+  .pl-bar { flex-wrap: wrap; }
+  .pl-t { display: block; overflow-x: auto; }
+  .insp-row { flex-wrap: wrap; }
   :root { --top: 44px; }
   .app { height: 100dvh; }
   .brand { padding: 0 6px 0 12px; }

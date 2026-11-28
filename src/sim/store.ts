@@ -4,6 +4,8 @@ import {
   type CompDef, type HallId, type StationDef,
 } from '../data/plant';
 import { SCENARIOS, SCENARIO_BY_ID, type Scenario } from '../data/scenarios';
+import { seenBy } from '../data/policy';
+import { methodOf, thrOf, usePolicy } from './policy';
 
 export type Status = 'ok' | 'warn' | 'alert';
 export type NodeState = Status | 'risk';
@@ -83,7 +85,6 @@ export interface LogLine {
 interface SimState {
   t: number;
   clock0: number;
-  threshold: number;
   st: Record<string, StationRT>;
   incidents: Record<string, IncidentRT>;
   alerts: AlertItem[];
@@ -96,7 +97,6 @@ interface SimState {
   autoFired: boolean;
   running: boolean;
   tick: () => void;
-  setThreshold: (v: number) => void;
   trigger: (id: string) => void;
   resolve: (id: string) => void;
   reset: () => void;
@@ -184,8 +184,10 @@ function nextMach(prev: MachState, h: number): MachState {
   return 'ok';
 }
 
-function nextStatus(prev: Status, c: number, thr: number): Status {
-  const warnT = thr + 0.05;
+function nextStatus(prev: Status, c: number, thr: number, base: number): Status {
+  // the warning band sits between the limit and the station's normal, so a strict limit on a
+  // station that normally runs close to it does not leave it permanently "degrading"
+  const warnT = thr + Math.min(0.05, Math.max(0.012, (base - thr) / 2));
   if (prev === 'alert' && c < thr + 0.012) return 'alert';
   if (c < thr) return 'alert';
   if (prev === 'warn' && c < warnT + 0.01) return 'warn';
@@ -227,7 +229,6 @@ const initial = () => {
   return {
     t: 0,
     clock0: Date.now(),
-    threshold: 0.8,
     st,
     incidents: {} as Record<string, IncidentRT>,
     alerts: [
@@ -253,7 +254,7 @@ export const useSim = create<SimState>((set, get) => ({
     if (!s.running) return;
     const t = s.t + TICK;
     const clock = s.clock0 + t * 1000;
-    const thr = s.threshold;
+    const pol = usePolicy.getState();
     const newAlerts: AlertItem[] = [];
     const st: Record<string, StationRT> = {};
 
@@ -265,8 +266,10 @@ export const useSim = create<SimState>((set, get) => ({
     for (const inc of Object.values(s.incidents)) {
       const sc = SCENARIO_BY_ID[inc.id];
       for (const ef of sc.effects) {
-        effects[ef.station] = (effects[ef.station] ?? 0) + effectFor(sc, inc, ef.station, t);
-        if (inc.resolvedAt == null) targets[ef.station] = (targets[ef.station] ?? 0) + ef.mag;
+        // a station only sees as much of a flaw as its inspection method can pick up
+        const seen = seenBy(ef, STATION_BY_ID[ef.station], methodOf(ef.station, pol));
+        effects[ef.station] = (effects[ef.station] ?? 0) + effectFor(sc, inc, ef.station, t) * seen;
+        if (inc.resolvedAt == null) targets[ef.station] = (targets[ef.station] ?? 0) + ef.mag * seen;
       }
       for (const ef of sc.machine) {
         const v = effectFor(sc, inc, ef.station, t, sc.machine);
@@ -278,10 +281,13 @@ export const useSim = create<SimState>((set, get) => ({
     let sum = 0;
     for (const def of STATIONS) {
       const prev = s.st[def.id];
+      const thr = thrOf(def.id, pol);
+      // a station with no product inspection has no quality reading of its own
+      const watched = !def.machineOnly && methodOf(def.id, pol) !== 'none';
       const noise = prev.noise * 0.86 + randn() * 0.0065;
-      const eff = def.machineOnly ? 0 : effects[def.id] ?? 0;
+      const eff = watched ? effects[def.id] ?? 0 : 0;
       const jitter = eff > 0.04 ? randn() * 0.012 * Math.min(1, eff * 5) : 0;
-      const conf = def.machineOnly ? def.baseline : clamp(def.baseline - eff + noise + jitter, 0.3, 0.996);
+      const conf = watched ? clamp(def.baseline - eff + noise + jitter, 0.3, 0.996) : def.baseline;
       // machine health runs on its own clock: slower noise, its own causes
       const meff = meffects[def.id] ?? 0;
       const hNoise = prev.hNoise * 0.93 + randn() * 0.0028;
@@ -291,7 +297,7 @@ export const useSim = create<SimState>((set, get) => ({
       const mstatus = nextMach(prev.mstatus, health);
       const hist = prev.hist.length >= HIST ? prev.hist.slice(1) : prev.hist.slice();
       hist.push(conf);
-      const status = nextStatus(prev.status, conf, thr);
+      const status = watched ? nextStatus(prev.status, conf, thr, def.baseline) : 'ok';
 
       // forecast
       let forecast: number | null = null;
@@ -307,7 +313,7 @@ export const useSim = create<SimState>((set, get) => ({
       const surprise = clamp(0.05 + Math.max(0, def.baseline - conf) * 2.6 + Math.abs(noise) * 2 + Math.random() * 0.03, 0, 0.99);
       const pDef = clamp((1 - conf) * 0.9, 0, 1);
       const inspectedInc = unitsPerSecond(def.uph) * TICK;
-      const hitNow = !def.machineOnly && Math.random() < pDef * inspectedInc;
+      const hitNow = watched && Math.random() < pDef * inspectedInc;
       const defects = prev.defects + (hitNow ? 1 : 0);
 
       const hitAt = Math.max(eff, meff) > 0.015 ? prev.hitAt ?? t : Math.max(eff, meff) < 0.004 ? null : prev.hitAt;
@@ -394,8 +400,6 @@ export const useSim = create<SimState>((set, get) => ({
       units: s.units + (totalUph / 3600) * TICK * TIME_SCALE * 0.3,
     });
   },
-
-  setThreshold: (v) => set({ threshold: v }),
 
   trigger: (id) => {
     const s = get();

@@ -780,7 +780,7 @@ function appendix(c: Composer, d: ReportData) {
     }
     c.y += 12;
     const notes = [
-      `Every station is compared with its own normal, not with a plant-wide limit. A station raises an alert when its confidence falls below ${d.threshold.toFixed(2)}, the threshold set for this shift.`,
+      `Every station is compared with its own normal, not with a plant-wide limit. Each station has its own alert limit from the inspection plan, between ${d.threshold.lo.toFixed(2)} and ${d.threshold.hi.toFixed(2)} this shift${d.threshold.offset ? `, shifted ${d.threshold.offset > 0 ? 'up' : 'down'} by ${Math.abs(d.threshold.offset).toFixed(2)} plant-wide` : ''}. Stations the plan leaves uninspected have no quality reading.`,
       'Money at risk is the suspect units at each stop of a flaw, priced at what a part is worth there, plus a service visit for each unit already shipped. Money saved is what flaws caught where they started would have cost at the end of the line, plus incidents stopped by an approved fix.',
       `This report was produced by the Inspektor prototype. ${d.org.company} is a fictional company, and every figure comes from a simulated plant.`,
     ];

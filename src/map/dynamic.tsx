@@ -17,6 +17,8 @@ import { atRisk, isHit, pathBetween, stepFrom, stepStates, type StepState } from
 import { sek } from '../sim/money';
 import { isNarrow, useUI } from '../sim/ui';
 import { camera } from './camera';
+import { METHOD_BY_ID, type Method } from '../data/policy';
+import { usePolicy } from '../sim/policy';
 
 export const DRAWER_W = 560;
 
@@ -287,9 +289,11 @@ interface NodeProps {
   forecast: number | null;
   selected: boolean;
   reach: boolean;
+  method: Method;
 }
 
-const StationNode = memo(function StationNode({ def, conf, health, state, mach, forecast, selected, reach }: NodeProps) {
+const StationNode = memo(function StationNode({ def, conf, health, state, mach, forecast, selected, reach, method }: NodeProps) {
+  const unmon = !def.machineOnly && method === 'none';
   const h = HALL_BY_ID[def.hall];
   const x = h.x + def.x;
   const y = h.y + def.y;
@@ -318,7 +322,7 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
   const F = def.gate ? R * 0.84 : R;
   return (
     <g
-      className={`stn st-${state} m-${mach} ${def.gate ? 'gate' : ''} ${selected ? 'selected' : ''} ${reach ? 'rc' : ''}`}
+      className={`stn st-${state} m-${mach} ${def.gate ? 'gate' : ''} ${selected ? 'selected' : ''} ${reach ? 'rc' : ''} ${unmon ? 'unmon' : ''}`}
       data-id={def.id}
       onClick={(e) => {
         if (camera.wasDrag()) return;
@@ -334,6 +338,8 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
         <rect x={-F} y={-F} width={F * 2} height={F * 2} className="mach" transform={def.gate ? 'rotate(45)' : undefined} />
         {def.machineOnly ? (
           <path d="M-6 -3.5H6M-6 3.5H6" className="util-mark" />
+        ) : unmon ? (
+          <circle r={4.6} className="prod" />
         ) : state === 'alert' ? (
           <>
             <circle r={8.6} className="prod" />
@@ -353,7 +359,8 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
       <Scr x={x + lx} y={y + ly} className="stn-label lv-line">
         <text y={dy} textAnchor={anchor} className="n">{def.name}</text>
         <text y={dy + 13} textAnchor={anchor} className="m">
-          {!def.machineOnly && <tspan className="c">{conf.toFixed(3)}</tspan>}
+          {!def.machineOnly && <tspan className="k">{METHOD_BY_ID[method].short}</tspan>}
+          {!def.machineOnly && !unmon && <tspan dx={5} className="c">{conf.toFixed(3)}</tspan>}
           <tspan dx={def.machineOnly ? 0 : 7} className="h">{pct(health)} %</tspan>
           {!def.machineOnly && <tspan dx={7} className="v">SEK {sek(def.value)}</tspan>}
         </text>
@@ -364,6 +371,7 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
 
 export function StationsLayer() {
   const st = useSim((s) => s.st);
+  const plan = usePolicy((s) => s.plan);
   const selected = useUI((s) => s.selected);
   const hv = useHoverReach();
   return (
@@ -375,7 +383,7 @@ export function StationsLayer() {
             return (
               <StationNode
                 key={def.id} def={def} conf={r.conf} health={r.health} state={nodeState(r)} mach={r.mstatus} forecast={r.forecast}
-                selected={selected === def.id} reach={!!hv && (hv.id === def.id || hv.set.has(def.id))}
+                selected={selected === def.id} reach={!!hv && (hv.id === def.id || hv.set.has(def.id))} method={plan[def.id]?.method ?? 'video'}
               />
             );
           })}

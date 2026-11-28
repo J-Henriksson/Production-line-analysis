@@ -9,6 +9,7 @@ import { Icon } from '../components/Icon';
 import { camera } from '../map/camera';
 import { fmtSEK } from './Rail';
 import { SpecFinding } from './SpecFinding';
+import { PlanCatch } from '../pages/Policy';
 
 export const SOURCE: Record<StepKind, string> = {
   vision: 'Camera',
@@ -134,6 +135,7 @@ function Case({ sc }: { sc: Scenario }) {
               <p className="cf-escal">
                 Stopped at <b>{best.stage.toLowerCase()}</b> this costs SEK {best.per} per unit. Left until <b>{worst.stage.toLowerCase()}</b> it costs SEK {worst.per.toLocaleString('sv-SE')}: {Math.round(worst.per / best.per)}× more for the same flaw.
               </p>
+              <PlanCatch sc={sc} onOpen={close} />
             </section>
 
             <section>
