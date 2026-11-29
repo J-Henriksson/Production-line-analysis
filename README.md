@@ -196,6 +196,16 @@ Each station runs a video classifier over short clips from its camera. Inspektor
 - **The backbone learns without labels and stays frozen.** A new station needs a small head and a few hundred labelled clips, not a defect library built up over months.
 - **Prediction error is a signal in its own right.** A scene that doesn't look like normal production raises the prediction error even when nobody has given that defect a name yet.
 
+V-JEPA 2 helps assess how a process unfolds, while detectors such as YOLOv8 show exactly where a component is missing or damaged.
+
+**Assembly inspection.** YOLOv8 marks a missing screw and a broken terminal as connectors cross the inspection belt.
+
+![Real conveyor footage with a missing screw and broken terminal marked by YOLOv8](docs/shots/connector-inspection.gif)
+
+**Press stroke.** OpenCV tracks the edge of the press tool as it moves.
+
+![Real press footage with the moving tool edge and position tracked by OpenCV](docs/shots/press-motion.gif)
+
 ## When confidence dips, the map reacts
 
 <table>
