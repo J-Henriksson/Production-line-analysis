@@ -1,8 +1,7 @@
 // Static (memoised) drawing layers: sheet, site, hall floors, equipment footprints.
 import { memo } from 'react';
-import { CAMS, HALLS, HALL_BY_ID, ORG, SITE_RECT, STATIONS, type StationDef } from '../data/plant';
+import { HALLS, HALL_BY_ID, ORG, SITE_RECT, STATIONS, type StationDef } from '../data/plant';
 import { camera } from './camera';
-import { useCameraCount, useInspectedCount } from '../sim/policy';
 
 export const Defs = memo(function Defs() {
   return (
@@ -28,7 +27,6 @@ const FINE = [
 ].join('');
 
 export const Ground = memo(function Ground() {
-  const cov = { cameras: useCameraCount(), inspected: useInspectedCount() };
   const s = SITE_RECT;
   return (
     <g className="ground">
@@ -41,7 +39,6 @@ export const Ground = memo(function Ground() {
       {/* drawing furniture */}
       <g className="scr g-title" style={{ transform: `translate(${s.x}px, ${s.y + s.h}px) scale(var(--ik))` }}>
         <text x={0} y={20} className="g-t1">{ORG.company} · {ORG.site}</text>
-        <text x={0} y={35} className="g-t2">Process plan · {HALLS.length} halls · {STATIONS.length} machines · {cov.cameras} cameras</text>
       </g>
       <g className="g-scale" transform={`translate(${s.x + s.w - 260},${s.y + s.h + 22})`}>
         <path d="M0 0H200M0 -5V5M100 -3V3M200 -5V5" />
