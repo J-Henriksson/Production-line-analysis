@@ -5,6 +5,6 @@ SELECT station_id,
        sum(defect_clips)                            AS defects,
        round(1e6 * sum(defect_clips) / sum(clips))  AS defects_per_million
 FROM silver.station_quality_1m
-WHERE minute >= current_timestamp() - INTERVAL 30 DAYS
+WHERE minute_ts >= current_timestamp() - INTERVAL 30 DAYS
 GROUP BY station_id
 HAVING sum(clips) > 0

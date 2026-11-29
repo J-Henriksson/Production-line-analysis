@@ -210,13 +210,14 @@ async function approve({ incident, actions }, user, userToken) {
     approvalsReady = true;
   }
   const list = actions.slice(0, 20);
-  const values = list.map((_, i) => `(:incident, :a${i}, :o${i}, :by, current_timestamp())`).join(',\n  ');
+  // app.approvals has no owner column, so the owner goes into the action text
+  const values = list.map((_, i) => `(:incident, :a${i}, :by, current_timestamp())`).join(',\n  ');
   const params = { incident, by: user };
   list.forEach((a, i) => {
-    params[`a${i}`] = String(a.label ?? '').slice(0, 500);
-    params[`o${i}`] = String(a.owner ?? '').slice(0, 200);
+    const owner = String(a.owner ?? '').slice(0, 200);
+    params[`a${i}`] = String(a.label ?? '').slice(0, 500) + (owner ? ` (owner: ${owner})` : '');
   });
-  const sql = `INSERT INTO ${APPROVALS} (incident, action, owner, approved_by, approved_at) VALUES\n  ${values}`;
+  const sql = `INSERT INTO ${APPROVALS} (incident_id, action, approved_by, approved_at) VALUES\n  ${values}`;
   const r = await runStatement(sql, params, userToken);
   return { table: `${CATALOG}.${APPROVALS}`, by: user, at: new Date().toISOString(), rows: list.length, statementId: r.statementId, sql };
 }

@@ -1,7 +1,6 @@
 CREATE TABLE IF NOT EXISTS app.approvals (
-  incident    STRING,
+  incident_id STRING,
   action      STRING,
-  owner       STRING,
   approved_by STRING,
   approved_at TIMESTAMP
 )
