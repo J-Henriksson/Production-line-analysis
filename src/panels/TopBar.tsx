@@ -9,7 +9,6 @@ const NAV: { id: Page; label: string }[] = [
   { id: 'plant', label: 'Plant' },
   { id: 'ripple', label: 'Ripple' },
   { id: 'plan', label: 'Inspection plan' },
-  { id: 'architecture', label: 'Architecture' },
   { id: 'report', label: 'Report' },
 ];
 
