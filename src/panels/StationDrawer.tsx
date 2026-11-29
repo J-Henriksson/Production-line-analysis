@@ -9,6 +9,9 @@ import { CameraFeed } from '../video/CameraFeed';
 import { camera } from '../map/camera';
 import { selectStation } from '../map/dynamic';
 import { MACH_LABEL, STATE_LABEL } from '../map/MapUI';
+import { METHOD_BY_ID, isCamera } from '../data/policy';
+import { usePolicy, useThr } from '../sim/policy';
+import { InspectionControls } from '../pages/Policy';
 
 const StationTwin = lazy(() => import('../video/StationTwin'));
 
@@ -21,7 +24,9 @@ export function StationDrawer() {
 function Drawer({ id }: { id: string }) {
   const def = STATION_BY_ID[id];
   const r = useSim((s) => s.st[id]);
-  const thr = useSim((s) => s.threshold);
+  const thr = useThr(id);
+  const method = usePolicy((s) => s.plan[id]?.method ?? 'video');
+  const m = METHOD_BY_ID[method];
   const incidents = useSim((s) => s.incidents);
   const media = useUI((s) => s.media);
   const state = nodeState(r);
@@ -46,6 +51,8 @@ function Drawer({ id }: { id: string }) {
   const comps = components(def, r);
   const o = oee(def, r);
   const solo = !!def.machineOnly; // a utility: no camera, no product
+  const watched = !solo && method !== 'none';
+  const cam = !solo && isCamera(method);
 
   return (
     <div className={`drawer st-${state}`}>
@@ -53,20 +60,24 @@ function Drawer({ id }: { id: string }) {
         <div className="dr-code mono">{def.code}</div>
         <div className="dr-titles">
           <h2>{def.name}</h2>
-          <p>Hall {hall.id} · {hall.name} · <span className="mono">{solo ? 'no camera' : camId(def)}</span></p>
+          <p>Hall {hall.id} · {hall.name} · <span className="mono">{solo ? 'no camera' : cam ? camId(def) : m.label.toLowerCase()}</span></p>
         </div>
         {r.mstatus !== 'ok' && <span className="tag t-alert">Machine {MACH_LABEL[r.mstatus].toLowerCase()}</span>}
-        {!solo && <span className={`tag t-${state}`}>{STATE_LABEL[state]}</span>}
+        {watched && <span className={`tag t-${state}`}>{STATE_LABEL[state]}</span>}
+        {!solo && !watched && <span className="tag">Not inspected</span>}
         <button className="x" onClick={close} title="Close (Esc)"><Icon name="close" /></button>
       </header>
 
       <div className="dr-scroll">
-        {!solo && (<>
+        {!solo && <InspectionControls id={id} />}
+        {watched && (<>
+        {cam && (
         <div className="seg">
           <button className={media === 'camera' ? 'on' : ''} onClick={() => useUI.getState().setMedia('camera')}><Icon name="camera" /> Line camera</button>
           <button className={media === 'model' ? 'on' : ''} onClick={() => useUI.getState().setMedia('model')}><Icon name="cube" /> 3D model</button>
         </div>
-        {media === 'camera' ? (
+        )}
+        {cam && media === 'camera' ? (
           <CameraFeed stationId={id} />
         ) : (
           <Suspense fallback={<div className="twin"><div className="twin-stage" /></div>}>
@@ -76,15 +87,23 @@ function Drawer({ id }: { id: string }) {
 
         <dl className="figs">
           <div className={`lead ${state === 'alert' ? 'bad' : ''}`}>
-            <dt>Quality confidence</dt>
+            <dt>{m.signal[0].toUpperCase() + m.signal.slice(1)}</dt>
             <dd className="mono">{r.conf.toFixed(3)}</dd>
             <small>alert below {thr.toFixed(2)}</small>
           </div>
-          <div>
-            <dt>Prediction error</dt>
-            <dd className={`mono ${r.surprise > 0.4 ? 'bad' : ''}`}>{r.surprise.toFixed(2)}</dd>
-            <small>video model</small>
-          </div>
+          {method === 'video' ? (
+            <div>
+              <dt>Prediction error</dt>
+              <dd className={`mono ${r.surprise > 0.4 ? 'bad' : ''}`}>{r.surprise.toFixed(2)}</dd>
+              <small>video model</small>
+            </div>
+          ) : (
+            <div>
+              <dt>Method</dt>
+              <dd className="mono">{m.short}</dd>
+              <small>{m.label.toLowerCase()}</small>
+            </div>
+          )}
           <div>
             <dt>Defect rate</dt>
             <dd className="mono">{defectRate.toFixed(1)}<i>%</i></dd>
@@ -99,7 +118,7 @@ function Drawer({ id }: { id: string }) {
 
         <section className="sec">
           <header className="sec-h">
-            <h3>Product · quality confidence</h3>
+            <h3>Product · {m.signal}</h3>
             {r.forecast != null && <span className="tag t-fc">breach predicted in ~{r.forecast} min</span>}
           </header>
           <ConfidenceChart data={r.hist} threshold={thr} forecast={r.forecast} />
@@ -185,9 +204,9 @@ function Drawer({ id }: { id: string }) {
           </div>
         </section>
 
-        {!solo && (<>
+        {cam && (<>
         <section className="sec">
-          <header className="sec-h"><h3>Defect classes, last clip</h3></header>
+          <header className="sec-h"><h3>Defect classes, last {method === 'video' ? 'clip' : 'image'}</h3></header>
           <div className="classes">
             {classes.map(({ c, p }, i) => (
               <div key={c + i} className={`cls ${i > 0 && p > 0.05 ? 'bad' : ''}`}>
@@ -202,11 +221,18 @@ function Drawer({ id }: { id: string }) {
         <section className="sec">
           <header className="sec-h"><h3>Model</h3><span className="mono">serving</span></header>
           <dl className="spec">
+            {method === 'video' ? (<>
             <dt>Encoder</dt><dd>V-JEPA 2 video encoder, frozen. One shared endpoint for all cameras.</dd>
             <dt>Head</dt><dd>Attentive probe, {def.classes.length} classes plus a prediction-error score</dd>
             <dt>Trained on</dt><dd>1,240 h of unlabelled line video, 312 labelled clips</dd>
             <dt>Input</dt><dd>16 frames at 4 fps, 256 × 256</dd>
             <dt>Registered</dt><dd className="mono">{ORG.catalog}.vjepa_{def.code.toLowerCase().replace(/-/g, '_')} v7</dd>
+            </>) : (<>
+            <dt>Model</dt><dd>Image classifier on one still per part, {def.classes.length} classes</dd>
+            <dt>Trained on</dt><dd>About 400 labelled images from this station</dd>
+            <dt>Input</dt><dd>One frame per part at hand-off, 384 × 384</dd>
+            <dt>Registered</dt><dd className="mono">{ORG.catalog}.img_{def.code.toLowerCase().replace(/-/g, '_')} v3</dd>
+            </>)}
             <dt>Writes to</dt><dd className="mono">{ORG.catalog}.vision.inference_events</dd>
           </dl>
         </section>

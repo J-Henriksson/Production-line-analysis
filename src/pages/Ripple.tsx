@@ -21,6 +21,7 @@ import { selectStation } from '../map/dynamic';
 import { SOURCE } from '../panels/CaseFile';
 import { Icon } from '../components/Icon';
 import { useUI } from '../sim/ui';
+import { usePolicy } from '../sim/policy';
 
 type Sim = ReturnType<typeof useSim.getState>;
 
@@ -139,8 +140,10 @@ export function Ripple() {
   const [hot, setHot] = useState<string | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const t = useSim((s) => s.t);
-  const threshold = useSim((s) => s.threshold);
-  const ranked = rankFaults({ incidents, st, support, t, threshold });
+  // re-rank when the inspection plan changes, since each station is judged against its own limit
+  usePolicy((s) => s.plan);
+  usePolicy((s) => s.offset);
+  const ranked = rankFaults({ incidents, st, support, t });
   // the fault whose prices and route are spelled out: the one picked, else the one most worth fixing
   const shown = ranked.find((f) => f.sc.id === pick) ?? ranked[0];
 

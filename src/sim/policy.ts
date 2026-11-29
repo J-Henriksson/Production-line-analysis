@@ -1,0 +1,97 @@
+import { create } from 'zustand';
+import { STATIONS } from '../data/plant';
+import {
+  DEFAULT_ASSUMPTIONS, TIER_BY_ID, defaultPlan, suggestedPlan,
+  type Assumptions, type Method, type Plan, type StationPolicy, type Tier,
+} from '../data/policy';
+
+const KEY = 'inspektor-plan-v1';
+
+interface Saved {
+  plan: Plan;
+  offset: number;
+  assumptions: Assumptions;
+  /** Which plan the table started from, for the label on the page. */
+  origin: 'default' | 'suggested' | 'edited';
+}
+
+/** The plan from the last visit. ?policy=default starts from the default plan (for recording a demo). */
+function load(): Saved {
+  const fresh: Saved = { plan: defaultPlan(), offset: 0, assumptions: DEFAULT_ASSUMPTIONS, origin: 'default' };
+  if (new URLSearchParams(location.search).get('policy') === 'default') return fresh;
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return fresh;
+    const s = JSON.parse(raw) as Partial<Saved>;
+    // stations added since the plan was saved get their default
+    const plan = { ...fresh.plan, ...(s.plan ?? {}) };
+    for (const st of STATIONS) if (!plan[st.id]) plan[st.id] = fresh.plan[st.id];
+    return {
+      plan,
+      offset: typeof s.offset === 'number' ? s.offset : 0,
+      assumptions: { ...DEFAULT_ASSUMPTIONS, ...(s.assumptions ?? {}), costs: { ...DEFAULT_ASSUMPTIONS.costs, ...(s.assumptions?.costs ?? {}) } },
+      origin: s.origin ?? 'edited',
+    };
+  } catch {
+    return fresh;
+  }
+}
+
+interface PolicyState extends Saved {
+  setStation: (id: string, patch: Partial<StationPolicy>) => void;
+  setTier: (id: string, tier: Tier) => void;
+  setMethod: (id: string, method: Method) => void;
+  setOffset: (v: number) => void;
+  setAssumptions: (patch: Partial<Assumptions>) => void;
+  setCost: (m: Method, v: number) => void;
+  applySuggested: () => void;
+  resetDefault: () => void;
+}
+
+const save = (s: Saved) => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ plan: s.plan, offset: s.offset, assumptions: s.assumptions, origin: s.origin }));
+  } catch {
+    /* private mode: the plan just will not persist */
+  }
+};
+
+export const usePolicy = create<PolicyState>((set, get) => {
+  const commit = (patch: Partial<PolicyState>) => {
+    set(patch);
+    save(get());
+  };
+  return {
+    ...load(),
+    setStation: (id, patch) => commit({ plan: { ...get().plan, [id]: { ...get().plan[id], ...patch } }, origin: 'edited' }),
+    // a tier brings its default limit with it; the limit can still be set on its own afterwards
+    setTier: (id, tier) => get().setStation(id, { tier, threshold: TIER_BY_ID[tier].threshold }),
+    setMethod: (id, method) => get().setStation(id, { method }),
+    setOffset: (offset) => commit({ offset }),
+    setAssumptions: (patch) => commit({ assumptions: { ...get().assumptions, ...patch } }),
+    setCost: (m, v) => commit({ assumptions: { ...get().assumptions, costs: { ...get().assumptions.costs, [m]: v } } }),
+    applySuggested: () => commit({ plan: suggestedPlan(get().assumptions), origin: 'suggested' }),
+    resetDefault: () => commit({ plan: defaultPlan(), offset: 0, assumptions: DEFAULT_ASSUMPTIONS, origin: 'default' }),
+  };
+});
+
+const clampThr = (v: number) => Math.max(0.5, Math.min(0.99, v));
+
+/** The alert limit a station runs with right now: its own, shifted by the plant-wide tighten/loosen. */
+export const thrOf = (id: string, s: Pick<PolicyState, 'plan' | 'offset'> = usePolicy.getState()) =>
+  clampThr((s.plan[id]?.threshold ?? 0.8) + s.offset);
+
+export const methodOf = (id: string, s: Pick<PolicyState, 'plan'> = usePolicy.getState()): Method => s.plan[id]?.method ?? 'video';
+
+/** How many stations the plan inspects at all, and how many of those with a camera (video or image). */
+const count = (plan: Plan, cameraOnly: boolean) =>
+  STATIONS.filter((st) => {
+    const m = plan[st.id]?.method;
+    return !st.machineOnly && m && m !== 'none' && (!cameraOnly || m === 'video' || m === 'image');
+  }).length;
+export const useInspectedCount = () => usePolicy((s) => count(s.plan, false));
+export const useCameraCount = () => usePolicy((s) => count(s.plan, true));
+
+/** React hook: the live limit for one station. */
+export const useThr = (id: string) => usePolicy((s) => thrOf(id, s));
+export const useMethod = (id: string) => usePolicy((s) => methodOf(id, s));

@@ -9,6 +9,7 @@ import { Sparkline } from '../components/Sparkline';
 import { Icon } from '../components/Icon';
 import { camera } from '../map/camera';
 import { selectStation } from '../map/dynamic';
+import { useCameraCount, useInspectedCount } from '../sim/policy';
 
 export { fmtSEK } from '../sim/money';
 
@@ -96,11 +97,12 @@ function Index() {
   const qi = hist[hist.length - 1] * 100;
   const delta = qi - hist[0] * 100;
   const fpy = Math.min(99.4, 91.5 + (qi - 90) * 0.55);
+  const cov = { cameras: useCameraCount(), inspected: useInspectedCount() };
   return (
     <section className="r-sec">
       <header className="r-h">
         <h2>Plant quality index</h2>
-        <span>{CAMS.length} cameras</span>
+        <span>{cov.inspected} inspected · {cov.cameras} cameras</span>
       </header>
       <div className="idx">
         <div className={`idx-v ${alerts ? 'bad' : ''}`}>{qi.toFixed(1)}</div>

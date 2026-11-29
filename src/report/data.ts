@@ -8,6 +8,13 @@ import {
   type AlertItem, type IncidentRT, type NodeState,
 } from '../sim/store';
 import { CAP, fitSpan, story, tape, tapeLen } from '../sim/tape';
+import { thrOf, usePolicy } from '../sim/policy';
+
+function limits() {
+  const p = usePolicy.getState();
+  const ts = STATIONS.filter((d) => !d.machineOnly && p.plan[d.id]?.method !== 'none').map((d) => thrOf(d.id, p));
+  return { lo: Math.min(...ts), hi: Math.max(...ts), offset: p.offset };
+}
 
 export interface ReportIncident {
   sc: Scenario;
@@ -51,7 +58,8 @@ export interface ReportData {
   org: typeof ORG;
   at: number; // wall clock, ms
   no: string;
-  threshold: number;
+  /** The range of alert limits across inspected stations, and the plant-wide shift. */
+  threshold: { lo: number; hi: number; offset: number };
   qi: number;
   qiNormal: number;
   fpy: number;
@@ -178,7 +186,7 @@ export function snapshot(): ReportData {
       state = 'Breach predicted';
       tone = 'warn';
       rank = 4;
-      note = `Crosses ${s.threshold.toFixed(2)} in about ${r.forecast} min`;
+      note = `Crosses ${thrOf(def.id).toFixed(2)} in about ${r.forecast} min`;
     } else if (r.status === 'warn') {
       state = 'Degrading';
       tone = 'warn';
@@ -228,7 +236,7 @@ export function snapshot(): ReportData {
     org: ORG,
     at,
     no: `QR-${String(d.getFullYear()).slice(2)}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`,
-    threshold: s.threshold,
+    threshold: limits(),
     qi,
     qiNormal: CAMS.reduce((a, c) => a + c.baseline, 0) / CAMS.length,
     fpy: Math.min(99.4, 91.5 + (qi * 100 - 90) * 0.55),

@@ -274,6 +274,20 @@ The left rail lists these stops in order as they happen, and the same route is m
 <br/><sub>Hovering one mill in Machining: 20 machines in four more halls, then the customer.</sub>
 </p>
 
+## Inspection plan: how each station is watched
+
+Not every station needs a camera. The **Inspection plan** page is the plant's control plan made live. Each station has:
+
+- **A tier.** Critical, standard or low, with default alert limits of 0.90, 0.80 and 0.70.
+- **A method.** A video model sees what only shows in motion, like a seal going in off-axis as the press comes down. An image model sees the finished surface. A sensor rule checks one measured value: weight, laser dimension, hardness, torque or leak rate. There's also acoustic, manual sampling, or nothing.
+- **Its own alert limit.** The slider in the top bar now shifts every station's limit at once.
+
+**A method only sees some flaws, and that is what makes the plan matter.** The page shows where each incident is caught under the current plan, and what it would cost without that one check. Take the camera off Seal Press S3 and the soft-seal incident is caught at the leak test instead: SEK 255k rather than SEK 13k. Turn off the leak test as well and it reaches customers: SEK 2.12M. Machine-side faults (spindle, compressed air) are caught by telemetry whatever the plan.
+
+**Suggest a plan** picks, for each station, the method whose expected yearly saving beats its cost by the most. The saving is based on the station's throughput, the flaw rate, how much of a flaw that method sees on that kind of equipment, and how much a flaw costs if it gets past this station to the next inspection gate. Every assumption is editable at the bottom of the page. The same controls sit at the top of each station's sheet, and the case file says where the current plan catches the incident.
+
+The plan is kept in the browser. `?policy=default` starts from the default plan, for recording a demo.
+
 ## From alert to root cause
 
 An alert says something is wrong. The detective says why, using data the plant already has.
@@ -436,7 +450,7 @@ npm run build      # static bundle in dist/
 
 On a phone, use **Scenarios** in the top bar.
 
-URL flags: `?auto=0` opens with no scenario running; `?theme=light` or `?theme=dark` picks the colour scheme.
+URL flags: `?auto=0` opens with no scenario running; `?theme=light` or `?theme=dark` picks the colour scheme; `?policy=default` resets the inspection plan.
 
 ### Where to change things
 
@@ -444,6 +458,7 @@ URL flags: `?auto=0` opens with no scenario running; `?theme=light` or `?theme=d
 |---|---|
 | [`src/data/plant.ts`](src/data/plant.ts) | Company name, halls, machines, conveyors, utility lines, suppliers and customers, component readings per machine type |
 | [`src/data/scenarios.ts`](src/data/scenarios.ts) | Incidents: which stations they hit, the ripple steps, the cost ladder, evidence, actions, answers, support cases |
+| [`src/data/policy.ts`](src/data/policy.ts) | The inspection plan: tiers, methods, what each method sees, the default plan, where an incident is caught, the suggested plan |
 | [`src/data/feeds.ts`](src/data/feeds.ts) | The camera source for each station |
 | [`src/data/architecture.ts`](src/data/architecture.ts) | Boxes, arrows and tables on the Architecture page |
 | [`src/sim/store.ts`](src/sim/store.ts) | Live plant state: product confidence, machine health, OEE, forecasts, downstream exposure |

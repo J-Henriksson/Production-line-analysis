@@ -1,12 +1,14 @@
 import { ORG } from '../data/plant';
 import { fmtClock, useSim } from '../sim/store';
 import { useUI, type Page } from '../sim/ui';
+import { usePolicy } from '../sim/policy';
 import { Icon, Mark } from '../components/Icon';
 import { Scenarios } from './Scenarios';
 
 const NAV: { id: Page; label: string }[] = [
   { id: 'plant', label: 'Plant' },
   { id: 'ripple', label: 'Ripple' },
+  { id: 'plan', label: 'Inspection plan' },
   { id: 'architecture', label: 'Architecture' },
   { id: 'report', label: 'Report' },
 ];
@@ -68,14 +70,15 @@ function Clock() {
   );
 }
 
+/** Every station has its own limit (Inspection plan). This shifts all of them at once. */
 function Threshold() {
-  const thr = useSim((s) => s.threshold);
-  const setThr = useSim((s) => s.setThreshold);
+  const off = usePolicy((s) => s.offset);
+  const setOff = usePolicy((s) => s.setOffset);
   return (
-    <label className="top-thr" title="A station raises an alert when its quality confidence falls below this value">
-      <span>Alert below</span>
-      <input type="range" min={0.6} max={0.95} step={0.01} value={thr} onChange={(e) => setThr(Number(e.target.value))} />
-      <b className="mono">{thr.toFixed(2)}</b>
+    <label className="top-thr" title="Every station has its own alert limit, set in the inspection plan. Drag right to tighten all of them, left to loosen.">
+      <span>All limits</span>
+      <input type="range" min={-0.1} max={0.1} step={0.01} value={off} onChange={(e) => setOff(Number(e.target.value))} />
+      <b className="mono">{off === 0 ? '±0.00' : `${off > 0 ? '+' : '−'}${Math.abs(off).toFixed(2)}`}</b>
     </label>
   );
 }

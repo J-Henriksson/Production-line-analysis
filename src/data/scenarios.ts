@@ -2,6 +2,7 @@
 // and carries the "detective" narrative: suspects, evidence, impact, actions.
 
 import type { HallId } from './plant';
+import type { Method } from './policy';
 
 export interface Effect {
   station: string;
@@ -9,6 +10,8 @@ export interface Effect {
   ramp: number; // s to reach full magnitude
   mag: number; // drop at full effect
   comp?: string; // machine effects only: the component that is failing
+  /** Product effects: how much of the drop each inspection method can see (0–1). Unset methods use the equipment default. */
+  seen?: Partial<Record<Method, number>>;
 }
 
 export type SourceKind = 'vision' | 'mes' | 'erp' | 'crm' | 'iot';
@@ -33,6 +36,8 @@ export interface LadderRung {
   action: string;
   per: number; // SEK per unit to contain it here
   units: number;
+  /** The nodes on the route where catching it means containing it at this stage. */
+  at: string[];
 }
 
 export interface Scenario {
@@ -89,9 +94,9 @@ export const SCENARIOS: Scenario[] = [
     defect: 'seal_misaligned',
     effects: [
       // onsets follow the causal order, so the ripple reads correctly over time
-      { station: 'A3', delay: 0, ramp: 10, mag: 0.07 },
-      { station: 'D2', delay: 3, ramp: 30, mag: 0.27 },
-      { station: 'E1', delay: 13, ramp: 26, mag: 0.22 },
+      { station: 'A3', delay: 0, ramp: 10, mag: 0.085, seen: { sensor: 1, manual: 0.6, image: 0.15, video: 0.15, acoustic: 0 } },
+      { station: 'D2', delay: 3, ramp: 30, mag: 0.27, seen: { video: 1, image: 0.35, sensor: 0, manual: 0.1, acoustic: 0 } },
+      { station: 'E1', delay: 13, ramp: 26, mag: 0.22, seen: { sensor: 1, video: 0.5, image: 0.3, acoustic: 0.5, manual: 0.3 } },
       { station: 'E5', delay: 20, ramp: 18, mag: 0.085 },
       { station: 'D3', delay: 26, ramp: 18, mag: 0.065 },
     ],
@@ -126,10 +131,10 @@ export const SCENARIOS: Scenario[] = [
       { node: 'CUST', kind: 'field', title: 'Customers & field', lag: 'weeks', pin: '17 leakage cases', what: '1,180 pumps already shipped with seals from the same supplier. 17 leakage cases in 21 days.' },
     ],
     ladder: [
-      { stage: 'Incoming QC', action: 'Reject the lot at the dock', per: 9, units: 2400 },
-      { stage: 'Seal press', action: 'Re-press before the housing is closed', per: 140, units: 96 },
-      { stage: 'Leak test & rework', action: 'Strip, re-seal and re-test finished pumps', per: 620, units: 412 },
-      { stage: 'Field', action: 'Service visit and seal kit per pump', per: 1800, units: 1180 },
+      { stage: 'Incoming QC', action: 'Reject the lot at the dock', per: 9, units: 2400, at: ['A3'] },
+      { stage: 'Seal press', action: 'Re-press before the housing is closed', per: 140, units: 96, at: ['D2', 'D3'] },
+      { stage: 'Leak test & rework', action: 'Strip, re-seal and re-test finished pumps', per: 620, units: 412, at: ['E1', 'E5', 'F4'] },
+      { stage: 'Field', action: 'Service visit and seal kit per pump', per: 1800, units: 1180, at: ['CUST'] },
     ],
     impact: { wip: 412, field: 1180, exposure: 2_380_000, window: '90 days' },
     actions: [
@@ -187,10 +192,10 @@ GROUP BY 1 ORDER BY 1`,
     hall: 'B',
     defect: 'chatter_marks',
     effects: [
-      { station: 'B2', delay: 9, ramp: 46, mag: 0.24 },
-      { station: 'B5', delay: 14, ramp: 40, mag: 0.13 },
+      { station: 'B2', delay: 9, ramp: 46, mag: 0.24, seen: { video: 1, acoustic: 0.8, image: 0.6, sensor: 0.3, manual: 0.3 } },
+      { station: 'B5', delay: 14, ramp: 40, mag: 0.13, seen: { sensor: 1, manual: 0.5, video: 0.3, image: 0.2, acoustic: 0 } },
       { station: 'D1', delay: 22, ramp: 30, mag: 0.065 },
-      { station: 'E3', delay: 28, ramp: 30, mag: 0.1 },
+      { station: 'E3', delay: 28, ramp: 30, mag: 0.1, seen: { acoustic: 1, sensor: 1, video: 0.3, image: 0, manual: 0.2 } },
     ],
     machine: [{ station: 'B2', delay: 0, ramp: 36, mag: 0.31, comp: 'spindle' }],
     supportCases: 0,
@@ -218,9 +223,9 @@ GROUP BY 1 ORDER BY 1`,
       { node: 'CUST', kind: 'field', title: 'Customers & field', lag: 'not yet', pin: 'Nothing shipped yet', what: 'Nothing has shipped yet. 86 housings are still inside the plant.' },
     ],
     ladder: [
-      { stage: 'At the lathe', action: 'Cut the feed rate, swap the bearing at shift change', per: 60, units: 86 },
-      { stage: 'After machining', action: 'Scrap housings that leave tolerance', per: 2400, units: 86 },
-      { stage: 'Final test', action: 'Tear down pumps that fail the vibration test', per: 5050, units: 86 },
+      { stage: 'At the lathe', action: 'Cut the feed rate, swap the bearing at shift change', per: 60, units: 86, at: ['B2'] },
+      { stage: 'After machining', action: 'Scrap housings that leave tolerance', per: 2400, units: 86, at: ['B5'] },
+      { stage: 'Final test', action: 'Tear down pumps that fail the vibration test', per: 5050, units: 86, at: ['D1', 'E3', 'CUST'] },
     ],
     impact: { wip: 86, field: 0, exposure: 640_000, window: 'this week' },
     actions: [
@@ -243,8 +248,8 @@ GROUP BY 1 ORDER BY 1`,
     hall: 'C',
     defect: 'under_cure',
     effects: [
-      { station: 'C3', delay: 0, ramp: 28, mag: 0.25 },
-      { station: 'C4', delay: 9, ramp: 26, mag: 0.14 },
+      { station: 'C3', delay: 0, ramp: 28, mag: 0.25, seen: { video: 1, image: 0.8, sensor: 0, manual: 0.2, acoustic: 0 } },
+      { station: 'C4', delay: 9, ramp: 26, mag: 0.14, seen: { image: 1, video: 1, manual: 0.6, sensor: 0.4, acoustic: 0 } },
       { station: 'D1', delay: 18, ramp: 26, mag: 0.065 },
     ],
     machine: [{ station: 'C3', delay: 0, ramp: 24, mag: 0.2, comp: 'tc' }],
@@ -273,9 +278,9 @@ GROUP BY 1 ORDER BY 1`,
       { node: 'CUST', kind: 'field', title: 'Customers & field', lag: 'months', pin: 'Corrosion claims', what: 'If shipped, corrosion claims follow in 6–12 months.' },
     ],
     ladder: [
-      { stage: 'At the oven', action: 'Offset zone 3 and re-cure two racks', per: 35, units: 132 },
-      { stage: 'Coating inspection', action: 'Strip and recoat', per: 480, units: 132 },
-      { stage: 'After assembly', action: 'Tear down, recoat, rebuild', per: 2590, units: 132 },
+      { stage: 'At the oven', action: 'Offset zone 3 and re-cure two racks', per: 35, units: 132, at: ['C3'] },
+      { stage: 'Coating inspection', action: 'Strip and recoat', per: 480, units: 132, at: ['C4'] },
+      { stage: 'After assembly', action: 'Tear down, recoat, rebuild', per: 2590, units: 132, at: ['D1', 'E4', 'CUST'] },
     ],
     impact: { wip: 132, field: 0, exposure: 410_000, window: 'this week' },
     actions: [
@@ -298,9 +303,9 @@ GROUP BY 1 ORDER BY 1`,
     hall: 'D',
     defect: 'under_torque',
     effects: [
-      { station: 'D5', delay: 10, ramp: 30, mag: 0.25 },
+      { station: 'D5', delay: 10, ramp: 30, mag: 0.25, seen: { sensor: 1, video: 0.6, acoustic: 0.3, manual: 0.3, image: 0.2 } },
       { station: 'D1', delay: 15, ramp: 26, mag: 0.085 },
-      { station: 'E3', delay: 27, ramp: 26, mag: 0.1 },
+      { station: 'E3', delay: 27, ramp: 26, mag: 0.1, seen: { acoustic: 1, sensor: 1, video: 0.3, image: 0, manual: 0.2 } },
     ],
     machine: [
       { station: 'U1', delay: 0, ramp: 28, mag: 0.3, comp: 'pres' },
@@ -337,9 +342,9 @@ GROUP BY 1 ORDER BY 1`,
       { node: 'CUST', kind: 'field', title: 'Customers & field', lag: 'not yet', pin: 'Nothing shipped yet', what: 'Nothing has shipped. 120 pumps built on low air are still inside the plant.' },
     ],
     ladder: [
-      { stage: 'At the compressor', action: 'Swap the intake filter, hold the line 20 minutes', per: 40, units: 120 },
-      { stage: 'At the torque station', action: 'Re-torque every joint made on low air', per: 310, units: 120 },
-      { stage: 'Final test', action: 'Tear down pumps that fail the vibration test', per: 2900, units: 120 },
+      { stage: 'At the compressor', action: 'Swap the intake filter, hold the line 20 minutes', per: 40, units: 120, at: ['U1'] },
+      { stage: 'At the torque station', action: 'Re-torque every joint made on low air', per: 310, units: 120, at: ['D5', 'D1'] },
+      { stage: 'Final test', action: 'Tear down pumps that fail the vibration test', per: 2900, units: 120, at: ['E3', 'CUST'] },
     ],
     impact: { wip: 120, field: 0, exposure: 390_000, window: 'this shift' },
     actions: [

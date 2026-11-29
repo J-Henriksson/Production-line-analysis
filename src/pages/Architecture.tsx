@@ -6,6 +6,7 @@ import { CAMS, ORG, STATIONS, roundedPath } from '../data/plant';
 import { EDGES, FLAW_PATH, LANES, NODES, TABLES, type ArchEdge, type ArchNode } from '../data/architecture';
 import { SCENARIO_BY_ID } from '../data/scenarios';
 import { fmtClock, useSim } from '../sim/store';
+import { useCameraCount, useInspectedCount } from '../sim/policy';
 
 const NW = 216;
 const NH = 56;
@@ -233,13 +234,14 @@ export function Architecture() {
 function Live() {
   const open = useSim((s) => Object.values(s.incidents).filter((i) => i.resolvedAt == null).length);
   const breaches = useSim((s) => STATIONS.filter((d) => s.st[d.id].status === 'alert').length);
+  const cov = { cameras: useCameraCount(), inspected: useInspectedCount() };
   const tick = useSim((s) => Math.floor(s.t / 2));
   const clips = CAMS.length * 15 + ((tick * 7) % 9) - 4;
   const events = CAMS.length * 15 + STATIONS.length * 60 + ((tick * 37) % 61) - 30;
   const lat = 40 + ((tick * 5) % 7) + breaches * 2;
   return (
     <dl className="pg-figs">
-      <div><dd>{CAMS.length}<small>/{CAMS.length}</small></dd><dt>cameras online</dt></div>
+      <div><dd>{cov.cameras}<small>/{cov.cameras}</small></dd><dt>cameras online</dt></div>
       <div><dd>{clips}</dd><dt>clips scored / min</dt></div>
       <div><dd>{events.toLocaleString('sv-SE')}</dd><dt>events landed / min</dt></div>
       <div><dd>{lat}<small> ms</small></dd><dt>clip to verdict</dt></div>

@@ -8,6 +8,7 @@ import {
 } from '../data/plant';
 import type { RippleStep, Scenario } from '../data/scenarios';
 import { M_FAULT, M_WARN, WARN_BAND, activeIncidents, effectFor, type IncidentRT, type StationRT } from './store';
+import { thrOf } from './policy';
 
 /** cause = where it started · breach = below threshold · degrading = inside the warning band
  *  drift = measurably off but within limits · exposed = will be reached · pending = not reached */
@@ -216,8 +217,9 @@ export interface RankedFault {
 }
 
 /** 0 inside limits, 1 degrading, 2 past the limit: where a machine sits once a flaw has moved it this far. */
-const levelAt = (id: string, product: number, machine: number, thr: number): 0 | 1 | 2 => {
+const levelAt = (id: string, product: number, machine: number): 0 | 1 | 2 => {
   const d = STATION_BY_ID[id];
+  const thr = thrOf(id);
   const conf = d.baseline - product;
   const health = d.health - machine;
   const p = d.machineOnly ? 0 : conf < thr ? 2 : conf < thr + WARN_BAND ? 1 : 0;
@@ -230,7 +232,7 @@ const levelAt = (id: string, product: number, machine: number, thr: number): 0 |
  * costs at its source, the machines it would clear, and where it lands on a machine another fault
  * has also moved: there the drifts add up, so two small faults can breach a limit neither reaches alone.
  */
-export function rankFaults(s: { incidents: Record<string, IncidentRT>; st: Record<string, StationRT>; support: number; t: number; threshold: number }): RankedFault[] {
+export function rankFaults(s: { incidents: Record<string, IncidentRT>; st: Record<string, StationRT>; support: number; t: number }): RankedFault[] {
   const open = activeIncidents(s.incidents);
   // what each fault does on its own to every machine it has reached
   const own = open.map(({ sc, inc }) => {
@@ -256,9 +258,9 @@ export function rankFaults(s: { incidents: Record<string, IncidentRT>; st: Recor
         for (const j of there) {
           p += own[j][id].p;
           m += own[j][id].m;
-          alone = Math.max(alone, levelAt(id, own[j][id].p, own[j][id].m, s.threshold));
+          alone = Math.max(alone, levelAt(id, own[j][id].p, own[j][id].m));
         }
-        const level = levelAt(id, p, m, s.threshold);
+        const level = levelAt(id, p, m);
         meets.push({ station: id, others: there.filter((j) => j !== k).map((j) => open[j].sc.id), level, compound: level > alone });
       }
       const first = sc.ladder[0];
