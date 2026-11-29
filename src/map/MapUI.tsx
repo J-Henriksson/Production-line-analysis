@@ -1,7 +1,6 @@
-import { DOWNSTREAM, HALLS, HALL_BY_ID, ORG, PUMP_VALUE, STATIONS, STATION_BY_ID, type HallId } from '../data/plant';
+import { DOWNSTREAM, HALLS, HALL_BY_ID, ORG, STATIONS, STATION_BY_ID, type HallId } from '../data/plant';
 import { SCENARIO_BY_ID } from '../data/scenarios';
-import { activeIncidents, allHallSummaries, camId, lostToday, nodeState, oee, savedToday, useSim } from '../sim/store';
-import { atRisk, stepStates } from '../sim/ripple';
+import { allHallSummaries, camId, nodeState, oee, useSim } from '../sim/store';
 import { LEVELS, useUI, type Level } from '../sim/ui';
 import { sek } from '../sim/money';
 import { Icon } from '../components/Icon';
@@ -18,7 +17,6 @@ export function MapUI() {
     <div className={`map-ui-layer ${selected || supportOpen ? 'has-drawer' : ''}`}>
       <Crumbs />
       <Ladder />
-      <Guide />
       <Controls />
       <OpenSheet />
       <Tooltip />
@@ -74,43 +72,6 @@ function OpenSheet() {
     <button className="map-ui open-sheet btn solid" onClick={() => useUI.getState().select(id)}>
       {STATION_BY_ID[id].name}: open sheet
     </button>
-  );
-}
-
-const GUIDE: Record<Level, string> = {
-  chain: 'Quality enters with supplier lots and leaves with shipments. Stopping a flaw at the dock costs SEK 9 a part. Once it has shipped, SEK 1,800 a pump.',
-  plant: 'Each line is parts moving. The thicker the line, the more one part is worth by then, and the more a flaw costs when it is finally caught.',
-  floor: 'Squares are process steps, diamonds are inspection gates. What a gate catches here is never built on, shipped or paid for downstream.',
-  machine: 'Above the conveyor: what the camera sees of the part. Below it: the machine that made it. Which one moves first tells you where to look.',
-};
-
-/** How to read the map at this altitude, and what the money says there right now. */
-function Guide() {
-  const level = useUI((s) => s.level);
-  const hallId = useUI((s) => s.focusHall);
-  const stationId = useUI((s) => s.focusStation);
-  const st = useSim((s) => s.st);
-  const saved = useSim((s) => s.avoided);
-  const incidents = useSim((s) => s.incidents);
-  const support = useSim((s) => s.support);
-  const risk = activeIncidents(incidents).reduce((a, { sc, inc }) => a + atRisk(sc, stepStates(sc, inc, st, support)), 0);
-  let now = '';
-  if (level === 'chain') now = `Today: SEK ${sek(savedToday(st, saved))} saved by catching flaws early, SEK ${sek(lostToday(st))} lost inside the plant, SEK ${sek(risk)} at risk.`;
-  else if (level === 'plant') now = `A casting arrives worth SEK 310. A packed pump leaves worth SEK ${PUMP_VALUE.toLocaleString('sv-SE')}.`;
-  else if (level === 'floor' && hallId) {
-    const list = STATIONS.filter((s) => s.hall === hallId);
-    const out = Math.max(...list.map((s) => s.value));
-    now = hallId === 'U' ? `Hall U makes no parts. SEK ${sek(lostToday(st, list))} lost today to utilities running below par.` : `Parts leave Hall ${hallId} worth up to SEK ${sek(out)}. Lost here today: SEK ${sek(lostToday(st, list))}.`;
-  } else if (level === 'machine' && stationId) {
-    const d = STATION_BY_ID[stationId];
-    now = d.machineOnly ? `${d.name} adds no value itself, but every machine that draws on it loses output when it sags.` : `Caught at ${d.name}, a flaw costs about SEK ${sek(d.value / 2)} a part. Missed, it rides on into a pump worth SEK ${PUMP_VALUE.toLocaleString('sv-SE')}.`;
-  }
-  return (
-    <p className="map-ui guide">
-      <b>{LEVELS.find((l) => l.id === level)!.label}</b>
-      <span>{GUIDE[level]}</span>
-      <span className="guide-now">{now}</span>
-    </p>
   );
 }
 

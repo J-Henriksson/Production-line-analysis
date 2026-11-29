@@ -213,11 +213,6 @@ function Incident({ sc, inc }: { sc: Scenario; inc: IncidentRT }) {
           );
         })}
       </ol>
-      <div className="inc-sum">
-        <div><b>{fmtSEK(atRisk(sc, states))}</b><span>at risk now, of {fmtSEK(sc.impact.exposure)}</span></div>
-        <div><b>{sc.impact.wip}</b><span>units in plant</span></div>
-        <div><b>{sc.impact.field.toLocaleString('sv-SE')}</b><span>shipped</span></div>
-      </div>
       <div className="inc-act">
         <button className="btn solid" onClick={() => useUI.getState().investigate(sc.id)}>Open case</button>
         <button className="btn line" onClick={() => useUI.getState().setPage('ripple')}>Ripple view <Icon name="right" size={12} /></button>
