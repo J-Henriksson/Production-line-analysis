@@ -19,10 +19,21 @@ export const STEP_LABEL: Record<StepState, string> = {
   breach: 'Breach',
   degrading: 'Degrading',
   drift: 'Drifting',
-  exposed: 'Exposed',
+  exposed: 'Suspect pumps coming',
   pending: 'Not reached',
   cleared: 'Cleared',
 };
+
+/** What a route stop says about itself: a station that passed the parts says so, instead of "drifting". */
+export function stepLabel(step: RippleStep, s: StepState): string {
+  if (step.cause) return 'Cause';
+  if (step.passed && (s === 'drift' || s === 'degrading')) return step.passed;
+  if (step.earlier && s === 'breach') return 'Complaints';
+  return STEP_LABEL[s];
+}
+
+/** The state class for a stop: "passed" for a check that let the parts through. */
+export const stepClass = (step: RippleStep, s: StepState) => (step.passed && (s === 'drift' || s === 'degrading') ? 'passed' : s);
 
 export const isHit = (s: StepState) => s === 'cause' || s === 'breach' || s === 'degrading' || s === 'drift';
 

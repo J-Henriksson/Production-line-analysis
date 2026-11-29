@@ -28,6 +28,15 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
+  // ?case=seal starts that incident and opens its case file once it has had time to spread
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get('case');
+    if (!id || !SCENARIOS.some((s) => s.id === id)) return;
+    useSim.getState().trigger(id);
+    const t = setTimeout(() => useUI.getState().investigate(id), 25_000);
+    return () => clearTimeout(t);
+  }, []);
+
   useEffect(() => {
     const onHash = () => useUI.setState({ page: pageFromHash() });
     window.addEventListener('hashchange', onHash);

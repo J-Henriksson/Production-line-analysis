@@ -700,7 +700,7 @@ function incident(c: Composer, d: ReportData, it: ReportIncident) {
 
 const KIND = { critical: 'Alert', warning: 'Warning', prediction: 'Prediction', resolved: 'Recovered', info: 'Note' } as const;
 const SOURCES = [
-  ['Line cameras', 'quality.vision.inference_events', 'Product confidence per station, for every clip'],
+  ['Line cameras', 'vision.inference_events', 'Product confidence per station, for every clip'],
   ['Machine telemetry', 'iot.machine_telemetry', 'Machine health and the reading of each component'],
   ['MES', 'mes.test_results', 'Test outcomes per unit, and which machine built it'],
   ['ERP', 'erp.supplier_lots', 'Lots, suppliers and incoming inspection'],

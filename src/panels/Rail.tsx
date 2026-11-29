@@ -3,7 +3,7 @@ import { CAMS, HALLS, HALL_BY_ID, STATIONS, STATION_BY_ID } from '../data/plant'
 import type { Scenario } from '../data/scenarios';
 import { SAVED_BEFORE_TODAY, activeIncidents, fmtClock, lostToday, plantMin, plantOEE, savedToday, useSim, type AlertItem, type IncidentRT } from '../sim/store';
 import { fmtSEK } from '../sim/money';
-import { STEP_LABEL, ZONES, atRisk, isHit, plantReach, stepStates } from '../sim/ripple';
+import { ZONES, atRisk, isHit, plantReach, stepClass, stepLabel, stepStates } from '../sim/ripple';
 import { useUI } from '../sim/ui';
 import { Sparkline } from '../components/Sparkline';
 import { Icon } from '../components/Icon';
@@ -160,7 +160,7 @@ export function ReachStrip({ bare = false }: { bare?: boolean }) {
           <>No flaw is travelling. All {STATIONS.length} machines within limits.</>
         ) : (
           <>
-            <b>{reach.hit}</b> {reach.hit === 1 ? 'machine' : 'machines'} affected, <b>{reach.exposed}</b> more exposed downstream, across <b>{reach.halls}</b> of {HALLS.length} halls.
+            <b>{reach.hit}</b> {reach.hit === 1 ? 'machine' : 'machines'} affected, <b>{reach.exposed}</b> more that suspect pumps will pass through, across <b>{reach.halls}</b> of {HALLS.length} halls.
           </>
         )}
       </p>
@@ -200,11 +200,11 @@ function Incident({ sc, inc }: { sc: Scenario; inc: IncidentRT }) {
         {sc.steps.map((step, i) => {
           const s = states[i];
           return (
-            <li key={i} className={`cs-${s} ${i === shown ? 'open' : ''}`} onClick={() => focus(i)}>
+            <li key={i} className={`cs-${stepClass(step, s)} ${i === shown ? 'open' : ''}`} onClick={() => focus(i)}>
               <i className="cm" />
               <div className="cr">
                 <span className="ct">{step.title}</span>
-                <span className="cl mono">{s === 'pending' ? step.lag : step.cause ? 'cause' : STEP_LABEL[s].toLowerCase()}</span>
+                <span className="cl mono">{s === 'pending' ? step.lag : stepLabel(step, s).toLowerCase()}</span>
               </div>
               {i === shown && (
                 <p className="cw">

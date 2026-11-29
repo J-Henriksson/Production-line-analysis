@@ -345,11 +345,17 @@ export const useSim = create<SimState>((set, get) => ({
       }
     }
 
-    // Risk propagation downstream of alerting stations
+    // Suspect parts: downstream of an alerting station, but only the stops on an open incident's
+    // route. A flaw travels inside the parts, so the other stations they pass are not at risk.
+    const onRoute = new Set<string>();
+    for (const inc of Object.values(s.incidents)) {
+      if (inc.resolvedAt != null) continue;
+      for (const step of SCENARIO_BY_ID[inc.id]?.steps ?? []) onRoute.add(step.node);
+    }
     for (const def of STATIONS) {
       if (st[def.id].status !== 'alert' && st[def.id].mstatus !== 'fault') continue;
       for (const d of DOWNSTREAM[def.id]) {
-        if (st[d] && st[d].status !== 'alert') st[d].risk = true;
+        if (st[d] && st[d].status !== 'alert' && onRoute.has(d)) st[d].risk = true;
       }
     }
 

@@ -1,10 +1,17 @@
 // Inspektor app server for Databricks Apps.
 //
-// Serves the built front end from dist/ and one endpoint:
+// Serves the built front end from dist/ and three endpoints:
 //   POST /api/ask  { question, incident?, conversationId? }
 //   → { text, sql?, table?: { cols, rows }, sources: string[], conversationId, next? }
-// It forwards the question to a Genie space (Conversation API), waits for the answer and returns
-// the text, the SQL Genie wrote and the result rows.
+//     Forwards the question to a Genie space (Conversation API), waits for the answer and returns
+//     the text, the SQL Genie wrote and the result rows.
+//   POST /api/query  { name, params? }
+//   → { name, sql, cols, rows, ms, catalog }
+//     Runs one of the named queries in server/queries/ on the SQL warehouse (Statement Execution
+//     API). Only those files can run: the browser names a query, it never sends SQL.
+//   POST /api/approve  { incident, actions: [{ label, owner }] }
+//   → { table, by, at, rows }
+//     Writes one row per approved action to the approvals table, signed with the signed-in user.
 //
 // No dependencies: Node's own http, fs and fetch.
 //
@@ -14,6 +21,9 @@
 //   DATABRICKS_WORKSPACE_ID                     workspace id; the host serves several workspaces
 //   DATABRICKS_CLIENT_ID, DATABRICKS_CLIENT_SECRET  the app's service principal
 //   GENIE_SPACE_ID                              from the genie-space app resource
+//   WAREHOUSE_ID                                SQL warehouse for /api/query and /api/approve
+//   CATALOG                                     catalog the named queries run in (default team_road2air)
+//   APPROVALS_TABLE                             where approvals are written (default app.approvals)
 // When the app has user authorization switched on (scope dashboards.genie), Databricks sends the
 // signed-in user's token with each request and Genie is asked as that user, so the answer is
 // limited to what that person may read in Unity Catalog. Otherwise the service principal asks.
@@ -34,6 +44,10 @@ const HOST = (process.env.DATABRICKS_HOST || '').replace(/^(?!https?:\/\/)/, 'ht
 const ORG = process.env.DATABRICKS_WORKSPACE_ID;
 const PROFILE = process.env.DATABRICKS_CONFIG_PROFILE;
 const SPACE = process.env.GENIE_SPACE_ID;
+const WAREHOUSE = process.env.WAREHOUSE_ID;
+const CATALOG = process.env.CATALOG || 'team_road2air';
+const APPROVALS = process.env.APPROVALS_TABLE || 'app.approvals';
+const QUERIES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'queries');
 
 // ---------------------------------------------------------------- auth
 
@@ -151,6 +165,62 @@ async function askGenie({ question, incident, conversationId }, userToken) {
   return out;
 }
 
+// ---------------------------------------------------------------- SQL warehouse
+
+/**
+ * Runs one statement on the warehouse and returns its columns and rows. `params` fill named
+ * markers (:name) in the statement; only markers that appear in it are sent.
+ */
+async function runStatement(statement, params = {}, userToken) {
+  if (!WAREHOUSE) throw new Error('WAREHOUSE_ID is not set');
+  const parameters = Object.entries(params)
+    .filter(([k]) => new RegExp(`:${k}\\b`).test(statement))
+    .map(([name, value]) => ({ name, value: String(value), type: 'STRING' }));
+  const body = { statement, warehouse_id: WAREHOUSE, catalog: CATALOG, wait_timeout: '30s', on_wait_timeout: 'CANCEL', format: 'JSON_ARRAY', disposition: 'INLINE', parameters };
+  // the signed-in user first (needs the "sql" scope on the app), then the app's own identity
+  let r;
+  try {
+    r = await api('POST', '/api/2.0/sql/statements', body, userToken);
+  } catch (err) {
+    if (!userToken) throw err;
+    r = await api('POST', '/api/2.0/sql/statements', body);
+  }
+  const state = r.status?.state;
+  if (state !== 'SUCCEEDED') throw new Error(`statement ${state ?? 'failed'}${r.status?.error?.message ? `: ${r.status.error.message}` : ''}`);
+  const cols = (r.manifest?.schema?.columns ?? []).map((c) => c.name);
+  const rows = (r.result?.data_array ?? []).slice(0, 200).map((row) => row.map((v) => (v != null && v !== '' && !isNaN(Number(v)) ? Number(v) : v ?? '')));
+  return { cols, rows, statementId: r.statement_id };
+}
+
+/** A named query from server/queries/. Names are plain words, so no path can reach outside it. */
+async function namedQuery(name) {
+  if (!/^[a-z0-9_]+$/.test(name)) throw new Error('unknown query');
+  return readFile(path.join(QUERIES, `${name}.sql`), 'utf8').catch(() => {
+    throw new Error(`unknown query ${name}`);
+  });
+}
+
+let approvalsReady = false;
+
+async function approve({ incident, actions }, user, userToken) {
+  if (!incident || !Array.isArray(actions) || !actions.length) throw new Error('incident and actions are required');
+  if (!approvalsReady) {
+    const ddl = (await namedQuery('approvals_create')).replace('app.approvals', APPROVALS);
+    await runStatement(ddl, {}, userToken);
+    approvalsReady = true;
+  }
+  const list = actions.slice(0, 20);
+  const values = list.map((_, i) => `(:incident, :a${i}, :o${i}, :by, current_timestamp())`).join(',\n  ');
+  const params = { incident, by: user };
+  list.forEach((a, i) => {
+    params[`a${i}`] = String(a.label ?? '').slice(0, 500);
+    params[`o${i}`] = String(a.owner ?? '').slice(0, 200);
+  });
+  const sql = `INSERT INTO ${APPROVALS} (incident, action, owner, approved_by, approved_at) VALUES\n  ${values}`;
+  const r = await runStatement(sql, params, userToken);
+  return { table: `${CATALOG}.${APPROVALS}`, by: user, at: new Date().toISOString(), rows: list.length, statementId: r.statementId, sql };
+}
+
 // ---------------------------------------------------------------- HTTP
 
 const TYPES = {
@@ -197,7 +267,21 @@ async function serveStatic(req, res) {
 http
   .createServer(async (req, res) => {
     try {
-      if (req.url === '/api/health') return send(res, 200, { ok: true, genie: Boolean(SPACE) });
+      if (req.url === '/api/health') return send(res, 200, { ok: true, genie: Boolean(SPACE), warehouse: Boolean(WAREHOUSE), catalog: CATALOG });
+      if (req.url === '/api/query' && req.method === 'POST') {
+        const body = await readJson(req);
+        const sql = await namedQuery(String(body.name ?? ''));
+        const t0 = Date.now();
+        const r = await runStatement(sql, body.params ?? {}, req.headers['x-forwarded-access-token']);
+        console.log(`query ${body.name} ${Date.now() - t0} ms, ${r.rows.length} rows`);
+        return send(res, 200, { name: body.name, sql, cols: r.cols, rows: r.rows, ms: Date.now() - t0, catalog: CATALOG, statementId: r.statementId });
+      }
+      if (req.url === '/api/approve' && req.method === 'POST') {
+        const body = await readJson(req);
+        // Databricks Apps put the signed-in user here; locally there is nobody signed in
+        const user = req.headers['x-forwarded-email'] || req.headers['x-forwarded-preferred-username'] || 'local developer';
+        return send(res, 200, await approve(body, user, req.headers['x-forwarded-access-token']));
+      }
       if (req.url === '/api/ask' && req.method === 'POST') {
         const body = await readJson(req);
         if (!body.question || typeof body.question !== 'string') return send(res, 400, { error: 'question is required' });

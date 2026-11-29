@@ -6,6 +6,7 @@ import { useUI } from '../sim/ui';
 import { ConfidenceChart } from '../components/ConfidenceChart';
 import { Icon } from '../components/Icon';
 import { CameraFeed } from '../video/CameraFeed';
+import { SensorFeed } from '../video/SensorFeed';
 import { camera } from '../map/camera';
 import { selectStation } from '../map/dynamic';
 import { MACH_LABEL, STATE_LABEL } from '../map/MapUI';
@@ -78,7 +79,9 @@ function Drawer({ id }: { id: string }) {
         </div>
         )}
         {cam && media === 'camera' ? (
-          <CameraFeed stationId={id} />
+          <CameraFeed stationId={id} mode={method === 'image' ? 'image' : 'video'} />
+        ) : !cam ? (
+          <SensorFeed stationId={id} method={method} />
         ) : (
           <Suspense fallback={<div className="twin"><div className="twin-stage" /></div>}>
             <StationTwin stationId={id} />
@@ -219,19 +222,19 @@ function Drawer({ id }: { id: string }) {
         </section>
 
         <section className="sec">
-          <header className="sec-h"><h3>Model</h3><span className="mono">serving</span></header>
+          <header className="sec-h"><h3>Model in production</h3><span>the design; in this demo the overlay is computed from pixel changes</span></header>
           <dl className="spec">
             {method === 'video' ? (<>
             <dt>Encoder</dt><dd>V-JEPA 2 video encoder, frozen. One shared endpoint for all cameras.</dd>
             <dt>Head</dt><dd>Attentive probe, {def.classes.length} classes plus a prediction-error score</dd>
             <dt>Trained on</dt><dd>1,240 h of unlabelled line video, 312 labelled clips</dd>
             <dt>Input</dt><dd>16 frames at 4 fps, 256 × 256</dd>
-            <dt>Registered</dt><dd className="mono">{ORG.catalog}.vjepa_{def.code.toLowerCase().replace(/-/g, '_')} v7</dd>
+            <dt>Registered</dt><dd className="mono">{ORG.catalog}.models.video_{def.code.toLowerCase().replace(/-/g, '_')} v7</dd>
             </>) : (<>
             <dt>Model</dt><dd>Image classifier on one still per part, {def.classes.length} classes</dd>
             <dt>Trained on</dt><dd>About 400 labelled images from this station</dd>
             <dt>Input</dt><dd>One frame per part at hand-off, 384 × 384</dd>
-            <dt>Registered</dt><dd className="mono">{ORG.catalog}.img_{def.code.toLowerCase().replace(/-/g, '_')} v3</dd>
+            <dt>Registered</dt><dd className="mono">{ORG.catalog}.models.image_{def.code.toLowerCase().replace(/-/g, '_')} v3</dd>
             </>)}
             <dt>Writes to</dt><dd className="mono">{ORG.catalog}.vision.inference_events</dd>
           </dl>

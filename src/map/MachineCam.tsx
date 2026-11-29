@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { STATION_BY_ID, worldPos } from '../data/plant';
 import { useUI } from '../sim/ui';
 import { CameraFeed } from '../video/CameraFeed';
+import { usePolicy } from '../sim/policy';
 import { camera } from './camera';
 import { camRect } from './dynamic';
 
@@ -10,10 +11,12 @@ export function MachineCam() {
   const level = useUI((s) => s.level);
   const id = useUI((s) => s.focusStation);
   const inSheet = useUI((s) => s.selected === s.focusStation && s.media === 'camera');
+  const method = usePolicy((s) => (id ? s.plan[id]?.method : undefined));
   const ref = useRef<HTMLDivElement>(null);
   const def = id ? STATION_BY_ID[id] : null;
   // the open station sheet already shows this camera at full size
-  const show = level === 'machine' && !!def && !def.machineOnly && !inSheet;
+  // only a camera has a picture to show; sensor, acoustic and manual stations show their reading in the sheet
+  const show = level === 'machine' && !!def && !def.machineOnly && !inSheet && (method === 'video' || method === 'image');
 
   useEffect(() => {
     if (!show || !id) return;
@@ -34,7 +37,7 @@ export function MachineCam() {
   if (!show || !id) return null;
   return (
     <div ref={ref} className="mcam">
-      <CameraFeed key={id} stationId={id} compact />
+      <CameraFeed key={`${id}-${method}`} stationId={id} compact mode={method === 'image' ? 'image' : 'video'} />
     </div>
   );
 }

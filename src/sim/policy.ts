@@ -44,6 +44,11 @@ interface PolicyState extends Saved {
   setOffset: (v: number) => void;
   setAssumptions: (patch: Partial<Assumptions>) => void;
   setCost: (m: Method, v: number) => void;
+  /** One station's defect rate, flaws per million; null goes back to the default. */
+  setRate: (id: string, ppm: number | null) => void;
+  /** Rates for many stations at once, such as those measured in Databricks. */
+  setRates: (rates: Record<string, number>, source: 'databricks' | 'edited') => void;
+  clearRates: () => void;
   applySuggested: () => void;
   resetDefault: () => void;
 }
@@ -70,6 +75,16 @@ export const usePolicy = create<PolicyState>((set, get) => {
     setOffset: (offset) => commit({ offset }),
     setAssumptions: (patch) => commit({ assumptions: { ...get().assumptions, ...patch } }),
     setCost: (m, v) => commit({ assumptions: { ...get().assumptions, costs: { ...get().assumptions.costs, [m]: v } } }),
+    setRate: (id, ppm) => {
+      const rates = { ...get().assumptions.rates };
+      if (ppm == null) delete rates[id];
+      else rates[id] = ppm;
+      const prev = get().assumptions.ratesFrom;
+      commit({ assumptions: { ...get().assumptions, rates, ratesFrom: { source: prev?.source === 'databricks' ? 'databricks' : 'edited', at: new Date().toISOString(), stations: Object.keys(rates).length } } });
+    },
+    setRates: (rates, source) =>
+      commit({ assumptions: { ...get().assumptions, rates: { ...get().assumptions.rates, ...rates }, ratesFrom: { source, at: new Date().toISOString(), stations: Object.keys(rates).length } } }),
+    clearRates: () => commit({ assumptions: { ...get().assumptions, rates: {}, ratesFrom: null } }),
     applySuggested: () => commit({ plan: suggestedPlan(get().assumptions), origin: 'suggested' }),
     resetDefault: () => commit({ plan: defaultPlan(), offset: 0, assumptions: DEFAULT_ASSUMPTIONS, origin: 'default' }),
   };

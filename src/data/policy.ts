@@ -157,9 +157,13 @@ export function withoutStation(sc: Scenario, plan: Plan, id: string, offset = 0)
 
 export interface Assumptions {
   hours: number; // operating hours per year
-  flawsPerMillion: number; // flaws introduced at a station, per million units it handles
-  fieldCost: number; // SEK per unit that reaches a customer: service visit plus a rebuilt pump
+  flawsPerMillion: number; // flaws introduced at a station, per million units it handles (the default)
+  fieldCost: number; // SEK, long run, for one bad part that reaches a customer: warranty, service, a rebuilt pump
   costs: Record<Method, number>;
+  /** Per-station defect rates, flaws per million, where they are known: typed in, or read from Databricks. */
+  rates: Record<string, number>;
+  /** Where the per-station rates came from, for the label on the page. */
+  ratesFrom: { source: 'databricks' | 'edited'; at: string; stations: number } | null;
 }
 
 export const DEFAULT_ASSUMPTIONS: Assumptions = {
@@ -167,6 +171,8 @@ export const DEFAULT_ASSUMPTIONS: Assumptions = {
   flawsPerMillion: 500,
   fieldCost: 3_720,
   costs: Object.fromEntries(METHODS.map((m) => [m.id, m.cost])) as Record<Method, number>,
+  rates: {},
+  ratesFrom: null,
 };
 
 /** Half a part's value is lost when it is found defective; the rest is recovered by rework. */
@@ -196,8 +202,27 @@ export function valuePerCatch(def: StationDef, a: Assumptions) {
   return Math.max(0, later - here);
 }
 
+/** Flaws per million parts at this station: its own measured or typed-in rate, else the default. */
+export const rateOf = (def: StationDef, a: Assumptions) => a.rates?.[def.id] ?? a.flawsPerMillion;
+
+export const unitsPerYear = (def: StationDef, a: Assumptions) => def.uph * a.hours;
+
 export function flawsPerYear(def: StationDef, a: Assumptions) {
-  return def.uph * a.hours * (a.flawsPerMillion / 1e6);
+  return unitsPerYear(def, a) * (rateOf(def, a) / 1e6);
+}
+
+/** Every step of a station's yearly saving, for the page to show the sum. */
+export function breakdown(def: StationDef, m: Method, a: Assumptions) {
+  const units = unitsPerYear(def, a);
+  const rate = rateOf(def, a);
+  const bad = flawsPerYear(def, a);
+  const detect = capture(def, m);
+  const caught = bad * detect;
+  const here = def.value * SCRAP;
+  const g = nextGate(def);
+  const later = g ? (1 - NEXT_MISSES) * g.value * SCRAP + NEXT_MISSES * a.fieldCost : a.fieldCost;
+  const perCatch = Math.max(0, later - here);
+  return { units, rate, bad, detect, caught, here, later, perCatch, next: g, saved: caught * perCatch, cost: a.costs[m] };
 }
 
 /** Expected SEK per year this station's method saves, before its own cost. */

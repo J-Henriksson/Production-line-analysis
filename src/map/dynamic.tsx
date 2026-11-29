@@ -135,7 +135,7 @@ export function ChainLayer() {
               <rect x={-9} y={-9} width={18} height={18} className="cn-box" />
               <text x={17} y={-9} className="cn-name">{n.name}</text>
               <text x={17} y={17} className="cn-sub">{n.sub}</text>
-              {s && <text x={17} y={31} className="cn-state">{s === 'cause' ? `cause of an open flaw · SEK ${sek(money[n.id] ?? 0)} at risk` : s === 'breach' ? 'complaints tied to an open flaw' : 'exposed'}</text>}
+              {s && <text x={17} y={31} className="cn-state">{s === 'cause' ? `cause of an open flaw · SEK ${sek(money[n.id] ?? 0)} at risk` : s === 'breach' ? 'complaints tied to an open flaw' : 'suspect pumps on the way'}</text>}
             </Scr>
           </g>
         );
@@ -532,7 +532,7 @@ export function HallLayer() {
     <g>
       {HALLS.map((h) => {
         const s = sums[h.id];
-        const note = s.alerts > 0 ? `${s.alerts} in breach` : s.faults > 0 ? `${s.faults} machine ${s.faults === 1 ? 'fault' : 'faults'}` : s.warns > 0 ? `${s.warns} degrading` : s.risks > 0 ? `${s.risks} exposed` : s.forecasts > 0 ? 'breach predicted' : '';
+        const note = s.alerts > 0 ? `${s.alerts} in breach` : s.faults > 0 ? `${s.faults} machine ${s.faults === 1 ? 'fault' : 'faults'}` : s.warns > 0 ? `${s.warns} degrading` : s.risks > 0 ? `${s.risks} with suspect pumps` : s.forecasts > 0 ? 'breach predicted' : '';
         const tone = s.alerts || s.faults || s.warns ? 'alert' : s.risks ? 'risk' : s.forecasts ? 'fc' : 'ok';
         const go = (e: React.MouseEvent) => {
           if (camera.wasDrag()) return;

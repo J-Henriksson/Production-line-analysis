@@ -6,6 +6,12 @@ env:
     valueFrom: genie-space      # Genie space "Inspektor detective", permission Can run
   # The team's SQL warehouse (team-road2air-warehouse). It is not bound as an app resource, because
   # adding one needs Can manage on the warehouse and the team only has Can use. Genie runs its
-  # queries on this warehouse through the space; the server does not query it directly yet.
+  # queries on this warehouse through the space. The server's own queries (/api/query,
+  # /api/approve) run as the signed-in user, which needs user authorization with the "sql" scope.
   - name: WAREHOUSE_ID
     value: e0bb2e600dc1779e
+  # Catalog the named queries in server/queries/ run in, and where approvals are written.
+  - name: CATALOG
+    value: team_road2air
+  - name: APPROVALS_TABLE
+    value: app.approvals

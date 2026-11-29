@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CAMS, HALLS, HALL_BY_ID, STATIONS, STATION_BY_ID, stationsOf, type HallId } from '../data/plant';
 import { SCENARIO_BY_ID, type Scenario } from '../data/scenarios';
 import { TICK, TIME_SCALE, activeIncidents, hallSummary, nodeState, plantMin, useSim, type IncidentRT } from '../sim/store';
-import { BLAST, DRIFT, STEP_LABEL, isHit, plantReach, rankFaults, stepFrom, stepStates, type RankedFault, type StepState } from '../sim/ripple';
+import { BLAST, DRIFT, STEP_LABEL, isHit, plantReach, rankFaults, stepClass, stepFrom, stepLabel, stepStates, type RankedFault, type StepState } from '../sim/ripple';
 import { CAP, PQI_BAND, ageAt, at, fitSpan, machV, onTape, prodV, story, tape, tapeLen } from '../sim/tape';
 import { fmtSEK, sek as sekShort } from '../sim/money';
 import { selectStation } from '../map/dynamic';
@@ -163,7 +163,7 @@ export function Ripple() {
         <div className="pg-title">
           <h1>Ripple</h1>
           <p>
-            Which fault to fix first, and how each one spreads. The timelines share one clock across the plant, each hall and each machine, and colour appears only where something has left its own normal. The list beside them ranks every open fault by the money that fixing it saves.
+            How far a flaw got before it was caught, and what containing it costs now. A flaw does not damage the machines it passes; it travels inside the pumps. So containment has to find every suspect pump, wherever it has got to. The list on the right ranks the open faults by what fixing each one saves.
           </p>
         </div>
         <div className="rp-ctl">
@@ -194,13 +194,16 @@ export function Ripple() {
           <header className="seis-h">
             <h2>Plant, halls, machines</h2>
             <div className="seis-key">
-              <span><i className="k-dev" />product drift</span>
-              <span><i className="k-breach" />machine drift</span>
-              <span><i className="k-expo" />exposed, not yet reached</span>
-              <span><i className="k-fc" />predicted breach</span>
-              <span><i className="k-route" />route of the flaw</span>
+              <span><i className="k-dev" />parts off normal</span>
+              <span><i className="k-breach" />machine off normal</span>
+              <span><i className="k-expo" />suspect pumps pass through (station is fine)</span>
+              <span><i className="k-fc" />predicted to cross its limit</span>
+              <span><i className="k-route" />the flaw's route</span>
             </div>
           </header>
+          <p className="seis-read">
+            <b>How to read it:</b> time runs left to right, and the right edge is now. Each row is one station; grey means it is running normally. A row turns <b className="r">red</b> when the parts it makes or tests leave their normal, and gets <b className="a">amber stripes</b> when suspect pumps are on their way through it. The white line follows the flaw, and its numbers match the route on the right. The top two rows add it all up: the plant's quality index, and the money at stake.
+          </p>
           <Timeline
             view={view}
             over={over}
@@ -919,7 +922,7 @@ function Timeline(props: TimelineProps) {
         else {
           const openNow = activeIncidents(s.incidents).map(({ sc, inc }) => ({ sc, states: stepStates(sc, inc, s.st, s.support) }));
           const reach = plantReach(s.st, openNow);
-          sekSub.current.textContent = reach.hit || reach.exposed ? `${reach.hit} hit · ${reach.exposed} exposed · ${reach.halls} halls` : 'nothing at risk';
+          sekSub.current.textContent = reach.hit || reach.exposed ? `${reach.hit} affected · ${reach.exposed} with suspect pumps · ${reach.halls} halls` : 'nothing at risk';
         }
       }
       return busy;
@@ -1247,7 +1250,7 @@ function FixFirst({ ranked, incidents, shown, pick, hot, setHot }: FixFirstProps
                   </div>
                   <div className="fx-sub">
                     <span><span className="mono">{sc.code}</span> · cause: {sc.steps[0].title}</span>
-                    <span>saved by fixing it</span>
+                    <span>contained by fixing it</span>
                   </div>
                   <div className="fx-bar" title={`SEK ${fmtSEK(f.atRisk)} of the SEK ${fmtSEK(f.saves)} is at risk right now`}>
                     <div style={{ width: `${Math.min(100, (f.atRisk / f.saves) * 100)}%` }} />
@@ -1323,6 +1326,39 @@ function IncidentSide({ sc, states, hot, setHot }: { sc: Scenario; states: StepS
     <>
       <section className="rs">
         <header className="rs-h">
+          <h2>How far it got</h2>
+          <span className="mono">{sc.code}</span>
+        </header>
+        <p className="rs-lead">Each stop, when the flaw reached it, and the data that shows it. Containment has to cover every suspect pump at every stop.</p>
+        <ol className="hops">
+          {sc.steps.map((step, i) => {
+            const key = `${sc.id}:${i}`;
+            return (
+              <li
+                key={i}
+                className={`cs-${stepClass(step, states[i])} ${hot === key ? 'hot' : ''}`}
+                onClick={() => STATION_BY_ID[step.node] && selectStation(step.node)}
+                onMouseEnter={() => setHot(key)}
+                onMouseLeave={() => setHot(null)}
+              >
+                <i className="hn">{i + 1}</i>
+                <div>
+                  <div className="hp-top">
+                    <b>{step.title}</b>
+                    <span className="mono">{step.lag}</span>
+                  </div>
+                  <p>{step.what}</p>
+                  <small>
+                    <em className={isHit(states[i]) && !step.passed ? 'hit' : ''}>{stepLabel(step, states[i])}</em> · seen in {SOURCE[step.kind].replace(/^([A-Z])([a-z])/, (_, a: string, b: string) => a.toLowerCase() + b)} data{step.units ? ` · ${step.units} suspect units here` : ''}
+                  </small>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+      <section className="rs">
+        <header className="rs-h">
           <h2>The same flaw, {sc.ladder.length} prices</h2>
           <span className="mono">{sc.code}</span>
         </header>
@@ -1353,37 +1389,6 @@ function IncidentSide({ sc, states, hot, setHot }: { sc: Scenario; states: StepS
         <button className="btn solid" onClick={() => useUI.getState().investigate(sc.id)}>Open case {sc.code}</button>
       </section>
 
-      <section className="rs">
-        <header className="rs-h">
-          <h2>How it travels</h2>
-        </header>
-        <ol className="hops">
-          {sc.steps.map((step, i) => {
-            const key = `${sc.id}:${i}`;
-            return (
-              <li
-                key={i}
-                className={`cs-${states[i]} ${hot === key ? 'hot' : ''}`}
-                onClick={() => STATION_BY_ID[step.node] && selectStation(step.node)}
-                onMouseEnter={() => setHot(key)}
-                onMouseLeave={() => setHot(null)}
-              >
-                <i className="hn">{i + 1}</i>
-                <div>
-                  <div className="hp-top">
-                    <b>{step.title}</b>
-                    <span className="mono">{step.lag}</span>
-                  </div>
-                  <p>{step.what}</p>
-                  <small>
-                    <em className={isHit(states[i]) ? 'hit' : ''}>{step.cause ? 'Cause' : STEP_LABEL[states[i]]}</em> · seen in {SOURCE[step.kind].toLowerCase()} data{step.units ? ` · ${step.units} suspect units here` : ''}
-                  </small>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      </section>
     </>
   );
 }

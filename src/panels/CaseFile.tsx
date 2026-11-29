@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { STATION_BY_ID } from '../data/plant';
-import { SCENARIO_BY_ID, type Scenario, type StepKind } from '../data/scenarios';
+import { SCENARIO_BY_ID, type Evidence, type Scenario, type StepKind } from '../data/scenarios';
 import { useSim } from '../sim/store';
-import { STEP_LABEL, stepStates } from '../sim/ripple';
+import { stepClass, stepLabel, stepStates, type StepState } from '../sim/ripple';
 import { useUI } from '../sim/ui';
 import { ask } from '../agent/agent';
+import { QUERY_SQL, approveRemote, onDatabricks, verify, type Approval, type QueryResult } from '../agent/dbx';
 import { Icon } from '../components/Icon';
 import { camera } from '../map/camera';
 import { fmtSEK } from './Rail';
@@ -27,6 +28,90 @@ export function CaseFile() {
   return <Case key={id} sc={SCENARIO_BY_ID[id]} />;
 }
 
+/** How the case reads the route: the stops in order, with the earlier deliveries set apart. */
+function Route({ sc, states }: { sc: Scenario; states: StepState[] }) {
+  return (
+    <ol className="cf-route">
+      {sc.steps.map((step, i) => (
+        <li key={i} className={`cs-${stepClass(step, states[i])} ${step.earlier ? 'earlier' : ''}`}>
+          <div className="rt-top"><i>{i + 1}</i><span className="mono">{step.lag}</span></div>
+          <h4>{step.title}</h4>
+          <p>{step.pin}</p>
+          <small>{stepLabel(step, states[i])} · {SOURCE[step.kind]}</small>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** One claim, the table it comes from, and the query that proves it, runnable on Databricks. */
+function EvidenceRow({ e, incident }: { e: Evidence; incident: string }) {
+  const [open, setOpen] = useState(false);
+  const [run, setRun] = useState<{ busy: boolean; r?: QueryResult; err?: string }>({ busy: false });
+  const sql = run.r?.sql ?? (e.query ? QUERY_SQL[e.query] : undefined);
+  const dbx = onDatabricks();
+  const go = async () => {
+    setOpen(true);
+    setRun({ busy: true });
+    try {
+      setRun({ busy: false, r: await verify(e.query, e.ask, incident) });
+    } catch (err) {
+      setRun({ busy: false, err: (err as Error).message });
+    }
+  };
+  return (
+    <tr>
+      <th>{SOURCE[e.kind]}</th>
+      <td>
+        {e.text}
+        <div className="ev-src">
+          <code>{e.source}</code>
+          {sql && <button className="lnk" onClick={() => setOpen((v) => !v)}>{open ? 'Hide query' : 'Show query'}</button>}
+          {dbx && (e.query || e.ask) && (
+            <button className="lnk" disabled={run.busy} onClick={go}>{run.busy ? 'Running…' : run.r ? 'Run again' : 'Run in Databricks'}</button>
+          )}
+        </div>
+        {open && (
+          <div className="ev-q">
+            {sql && <pre className="mono">{sql}</pre>}
+            {run.r && (
+              <>
+                <p className="ev-meta">
+                  {run.r.via === 'warehouse' ? 'Ran just now on the SQL warehouse' : 'Genie wrote and ran this query'} · {run.r.table.rows.length} rows · {(run.r.ms / 1000).toFixed(1)} s
+                </p>
+                {run.r.note && <p className="ev-meta">{run.r.note}</p>}
+                {run.r.table.cols.length > 0 && (
+                  <table className="ev-t mono">
+                    <thead><tr>{run.r.table.cols.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+                    <tbody>{run.r.table.rows.slice(0, 8).map((row, i) => <tr key={i}>{row.map((v, j) => <td key={j}>{String(v)}</td>)}</tr>)}</tbody>
+                  </table>
+                )}
+              </>
+            )}
+            {run.err && <p className="ev-meta bad">Could not run in Databricks: {run.err}</p>}
+            {!dbx && <p className="ev-meta">On the Databricks App this query runs live on the SQL warehouse, and the rows appear here.</p>}
+          </div>
+        )}
+      </td>
+      <td className="stat mono">{e.stat}</td>
+    </tr>
+  );
+}
+
+/** Lower-case a stage name for the middle of a sentence, keeping acronyms such as QC. */
+const lower = (t: string) => t.replace(/\b([A-Z])([a-z])/g, (_, a: string, b: string) => a.toLowerCase() + b);
+
+const SOURCE_NAME: Record<StepKind, string> = { vision: 'camera', mes: 'MES', erp: 'ERP', crm: 'support', iot: 'telemetry', supplier: 'supplier', field: 'field' };
+
+const PLAYBOOK_NOTE: Record<string, string> = {
+  'Supplier lot': 'contain the lot, hold what was built with it, warn the customers who have it, and correct it with the supplier',
+  'Machine wear': 'keep the machine making good parts until it can be repaired, repair it, and move tight-tolerance work meanwhile',
+  'Process setting': 'correct the setting, fix what made it drift, and re-test what was made while it was off',
+  'Utility supply': 'restore the supply, hold the stations that depend on it, and redo the work done on low supply',
+};
+
+type Audit = { kind: 'logged'; a: Approval } | { kind: 'failed'; err: string } | { kind: 'offline' };
+
 function Case({ sc }: { sc: Scenario }) {
   const inc = useSim((s) => s.incidents[sc.id]);
   const st = useSim((s) => s.st);
@@ -34,10 +119,13 @@ function Case({ sc }: { sc: Scenario }) {
   const resolve = useSim((s) => s.resolve);
   const [checked, setChecked] = useState<boolean[]>(() => sc.actions.map(() => true));
   const [phase, setPhase] = useState<'idle' | 'sending' | 'done'>(inc?.approved ? 'done' : 'idle');
+  const [audit, setAudit] = useState<Audit | null>(null);
   const close = () => useUI.getState().investigate(null);
   const states = stepStates(sc, inc, st, support);
   const worst = sc.ladder[sc.ladder.length - 1];
   const best = sc.ladder[0];
+  const names = [...new Set(sc.evidence.map((e) => SOURCE_NAME[e.kind]))];
+  const sources = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
@@ -45,12 +133,22 @@ function Case({ sc }: { sc: Scenario }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const approve = () => {
+  const approve = async () => {
     setPhase('sending');
-    setTimeout(() => {
-      resolve(sc.id);
-      setPhase('done');
-    }, 1300);
+    const chosen = sc.actions.filter((_, i) => checked[i]).map((a) => ({ label: a.label, owner: a.owner }));
+    let result: Audit = { kind: 'offline' };
+    if (onDatabricks()) {
+      try {
+        result = { kind: 'logged', a: await approveRemote(sc.code, chosen) };
+      } catch (err) {
+        result = { kind: 'failed', err: (err as Error).message };
+      }
+    } else {
+      await new Promise((r) => setTimeout(r, 900));
+    }
+    setAudit(result);
+    resolve(sc.id);
+    setPhase('done');
   };
 
   return (
@@ -58,8 +156,12 @@ function Case({ sc }: { sc: Scenario }) {
       <div className="casefile" onClick={(e) => e.stopPropagation()}>
         <header className="cf-head">
           <div>
-            <div className="cf-kicker"><b className="mono">{sc.code}</b> Case file · built from {new Set(sc.evidence.map((e) => e.kind)).size} joined data sources</div>
+            <div className="cf-kicker"><b className="mono">{sc.code}</b> Case file</div>
             <h1>{sc.title}</h1>
+            <p className="cf-verdict">
+              Most likely cause: <b>{sc.rootCause.title}</b> <span className="mono">{Math.round(sc.rootCause.confidence * 100)}%</span>
+              <span className="cf-how"> · built by joining {sources} data on serial number, batch and lot</span>
+            </p>
           </div>
           <button
             className="btn line"
@@ -78,21 +180,14 @@ function Case({ sc }: { sc: Scenario }) {
           <button className="x" onClick={close} title="Close (Esc)"><Icon name="close" /></button>
         </header>
 
-        <ol className="cf-route">
-          {sc.steps.map((step, i) => (
-            <li key={i} className={`cs-${states[i]}`}>
-              <div className="rt-top"><i>{i + 1}</i><span className="mono">{step.lag}</span></div>
-              <h4>{step.title}</h4>
-              <p>{step.pin}</p>
-              <small>{step.cause ? 'Cause' : STEP_LABEL[states[i]]} · {SOURCE[step.kind]}</small>
-            </li>
-          ))}
-        </ol>
+        <div className="cf-part"><span>1</span> What happened</div>
+        <Route sc={sc} states={states} />
 
         <div className="cf-grid">
           <div className="cf-col">
+            <div className="cf-part in"><span>2</span> Why we think so</div>
             <section>
-              <header className="sec-h"><h3>Suspects, ranked</h3><span>probability given all sources</span></header>
+              <header className="sec-h"><h3>Suspects, ranked</h3><span>every lot, machine and shift the failing pumps share</span></header>
               {sc.suspects.map((s, i) => (
                 <div key={i} className={`sus ${i === 0 ? 'first' : ''}`}>
                   <div className="sus-top">
@@ -105,26 +200,17 @@ function Case({ sc }: { sc: Scenario }) {
               ))}
             </section>
             <section>
-              <header className="sec-h"><h3>Evidence</h3><span>every claim names its table</span></header>
+              <header className="sec-h"><h3>Evidence</h3><span>every claim names its table and the query behind it</span></header>
               <table className="evt">
                 <tbody>
-                  {sc.evidence.map((e, i) => (
-                    <tr key={i}>
-                      <th>{SOURCE[e.kind]}</th>
-                      <td>
-                        {e.text}
-                        <code>{e.source}</code>
-                      </td>
-                      <td className="stat mono">{e.stat}</td>
-                    </tr>
-                  ))}
+                  {sc.evidence.map((e, i) => <EvidenceRow key={i} e={e} incident={sc.id} />)}
                 </tbody>
               </table>
             </section>
-            {sc.spec && <SpecFinding spec={sc.spec} />}
           </div>
 
           <div className="cf-col">
+            <div className="cf-part in"><span>3</span> What to do</div>
             <section>
               <header className="sec-h"><h3>If nothing is done</h3><span>{sc.impact.window}</span></header>
               <dl className="figs three">
@@ -133,13 +219,16 @@ function Case({ sc }: { sc: Scenario }) {
                 <div className="lead bad"><dt>Warranty and scrap exposure</dt><dd className="mono">SEK {fmtSEK(sc.impact.exposure)}</dd></div>
               </dl>
               <p className="cf-escal">
-                Stopped at <b>{best.stage.toLowerCase()}</b> this costs SEK {best.per} per unit. Left until <b>{worst.stage.toLowerCase()}</b> it costs SEK {worst.per.toLocaleString('sv-SE')}: {Math.round(worst.per / best.per)}× more for the same flaw.
+                Stopped at <b>{lower(best.stage)}</b> this costs SEK {best.per} per unit. Left until <b>{lower(worst.stage)}</b> it costs SEK {worst.per.toLocaleString('sv-SE')}: {Math.round(worst.per / best.per)}× more for the same flaw.
               </p>
               <PlanCatch sc={sc} onOpen={close} />
             </section>
 
             <section>
               <header className="sec-h"><h3>Recommended actions</h3><span>a person approves before anything is sent</span></header>
+              <p className="cf-play">
+                <b>{sc.playbook} playbook.</b> For this kind of cause the standard containment is to {PLAYBOOK_NOTE[sc.playbook] ?? 'contain, correct and prevent'}. The quantities and names below are counted from the data.
+              </p>
               {sc.actions.map((a, i) => (
                 <label key={i} className={`act ${checked[i] ? 'on' : ''} ${phase === 'done' && checked[i] ? 'done' : ''}`}>
                   <input type="checkbox" checked={checked[i]} disabled={phase !== 'idle'} onChange={() => setChecked((c) => c.map((v, j) => (j === i ? !v : v)))} />
@@ -147,32 +236,47 @@ function Case({ sc }: { sc: Scenario }) {
                   <span className="act-main">
                     <b>{a.label}</b>
                     <small>{a.detail}</small>
+                    <small className="act-why">Because: {a.why} · <code>{a.from}</code></small>
                   </span>
                   <span className="act-o">{a.owner}</span>
                 </label>
               ))}
               <div className="approve">
                 {phase === 'done' ? (
-                  <div className="approved">
+                  <div className={`approved ${audit?.kind === 'failed' ? 'warn' : ''}`}>
                     <Icon name="check" />
                     <div>
                       <b>Approved and dispatched. Confidence is recovering on {STATION_BY_ID[sc.origin].name}.</b>
-                      <small className="mono">audit A-77{sc.code.slice(-2)} · signed by the quality lead · 8D draft saved to /Workspace/quality/8D</small>
+                      <small className="mono">
+                        {audit?.kind === 'logged'
+                          ? `${audit.a.rows} rows written to ${audit.a.table} · signed by ${audit.a.by} · ${new Date(audit.a.at).toLocaleTimeString('sv-SE')}`
+                          : audit?.kind === 'failed'
+                            ? `Not logged in Databricks: ${audit.err}`
+                            : 'Offline demo: on the Databricks App each approved action is written to app.approvals, signed by the person approving'}
+                      </small>
                     </div>
                   </div>
                 ) : (
-                  <>
-                    <button className="btn line"><Icon name="doc" /> Preview 8D report</button>
-                    <button className="btn solid" disabled={phase === 'sending'} onClick={approve}>
-                      {phase === 'sending' ? 'Dispatching…' : `Approve ${checked.filter(Boolean).length} actions`}
-                    </button>
-                  </>
+                  <button className="btn solid" disabled={phase === 'sending' || !checked.some(Boolean)} onClick={approve}>
+                    {phase === 'sending' ? (onDatabricks() ? 'Writing to Databricks…' : 'Dispatching…') : `Approve ${checked.filter(Boolean).length} actions`}
+                  </button>
                 )}
               </div>
             </section>
-
-            <Ask sc={sc} />
           </div>
+        </div>
+
+        <div className="cf-more">
+          {sc.spec && (
+            <details>
+              <summary>Prevent it next time: {sc.spec.measure.toLowerCase()}</summary>
+              <SpecFinding spec={sc.spec} />
+            </details>
+          )}
+          <details>
+            <summary>Ask about this case</summary>
+            <Ask sc={sc} />
+          </details>
         </div>
       </div>
     </div>

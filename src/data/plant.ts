@@ -15,7 +15,7 @@ export const ORG = {
   company: 'Fjällström Pumps AB',
   site: 'Västerås Plant 2',
   workspace: 'prod-quality · eu-north-1',
-  catalog: 'fjallstrom_prod.quality',
+  catalog: 'team_road2air', // the hackathon workspace's catalog, so names on screen match what Genie and the queries use
 };
 
 export type HallId = 'A' | 'B' | 'C' | 'G' | 'U' | 'D' | 'E' | 'F';

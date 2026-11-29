@@ -9,7 +9,7 @@ import { METHOD_BY_ID, TIER_BY_ID } from '../data/policy';
 import { methodOf, thrOf, usePolicy } from '../sim/policy';
 import { camera } from './camera';
 
-export const STATE_LABEL = { ok: 'Nominal', warn: 'Degrading', alert: 'Below threshold', risk: 'Exposed downstream' } as const;
+export const STATE_LABEL = { ok: 'Nominal', warn: 'Degrading', alert: 'Below threshold', risk: 'Suspect pumps passing through' } as const;
 export const MACH_LABEL = { ok: 'Running normally', warn: 'Degrading', fault: 'Fault' } as const;
 
 export function MapUI() {
@@ -140,7 +140,7 @@ function Controls() {
         <span><i className="lg lg-weight" />thicker = worth more</span>
         <span><i className="lg lg-alert" />product flaw</span>
         <span><i className="lg lg-fault" />machine fault</span>
-        <span><i className="lg lg-risk" />exposed</span>
+        <span><i className="lg lg-risk" />suspect pumps</span>
         <span><i className="lg lg-fc" />predicted</span>
         <span><i className="lg lg-route" />route</span>
         {hasIncident && (
