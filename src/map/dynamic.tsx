@@ -2,7 +2,7 @@
 //
 // One drawing, four altitudes. What a mark means stays the same at every zoom:
 // a square frame is a machine, the dot inside it is the product it makes.
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type CSSProperties, type ReactNode } from 'react';
 import {
   CELL, CHAIN, DOWNSTREAM, EXTERNALS, EXT_BY_ID, FLOWS, HALLS, HALL_BY_ID, LINKS, ORG, PORT_BY_ID, SERVICES, SITE_RECT, STATIONS, STATION_BY_ID,
   edgeValue, flowPoints, flowUph, linkPoints, linkUph, polyLength, roundedPath, serviceUsers, valueOfNode, weightOf, worldPos,
@@ -169,6 +169,9 @@ interface EdgeProps {
  */
 const PITCH = 170;
 
+/** Pixels a part between halls stands proud of its line, however far out the drawing is zoomed. */
+const PART_MARGIN = 3.5;
+
 const Edge = memo(function Edge({ id, pts, state, big, rework, reach, w, uph }: EdgeProps) {
   const d = roundedPath(pts, big ? 14 : 8);
   const len = polyLength(pts);
@@ -183,16 +186,20 @@ const Edge = memo(function Edge({ id, pts, state, big, rework, reach, w, uph }: 
   const pid = `p-${id}`;
   const pw = big ? 8 : 5.5;
   const ph = big ? 5 : 3.6;
+  // Between halls a part never shrinks below the line it rides: --pm is the on-screen height it
+  // keeps (the line's weight plus a margin) over its drawn height. The stylesheet turns it into a scale.
+  const style = big ? ({ '--pm': ((w + PART_MARGIN) / ph).toFixed(3) } as CSSProperties) : undefined;
   return (
-    <g className={`edge e-${state} ${big ? 'big' : ''} ${rework ? 'rework' : ''} ${reach ? 'rc' : ''}`}>
+    <g className={`edge e-${state} ${big ? 'big' : ''} ${rework ? 'rework' : ''} ${reach ? 'rc' : ''}`} style={style}>
       <path d={d} className="belt" />
       <path d={d} id={pid} className="line" style={{ strokeWidth: w }} />
       {rate > 0 && (!rework || state !== 'ok')
         ? Array.from({ length: n }, (_, i) => {
             // releases are timed from the drawing's own clock, so every belt on a line steps together
             const begin = `${(-i / rate).toFixed(3)}s`;
+            // the group rides the belt; the rect inside it is free to be scaled by the stylesheet
             return (
-              <rect key={`${state}-${i}`} x={-pw / 2} y={-ph / 2} width={pw} height={ph} className={`part ${state !== 'ok' && i % 2 === 0 ? 'bad' : ''}`}>
+              <g key={`${state}-${i}`} className={`part ${state !== 'ok' && i % 2 === 0 ? 'bad' : ''}`}>
                 {whole ? (
                   <animateMotion dur={dur} begin={begin} repeatCount="indefinite" rotate="auto">
                     <mpath href={`#${pid}`} />
@@ -205,7 +212,8 @@ const Edge = memo(function Edge({ id, pts, state, big, rework, reach, w, uph }: 
                     <animate attributeName="visibility" calcMode="discrete" values="visible;hidden" keyTimes={`0;${ride.toFixed(4)}`} dur={dur} begin={begin} repeatCount="indefinite" />
                   </>
                 )}
-              </rect>
+                <rect x={-pw / 2} y={-ph / 2} width={pw} height={ph} />
+              </g>
             );
           })
         : null}

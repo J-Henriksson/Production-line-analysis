@@ -310,9 +310,14 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--rule); 
 .edge.rework .belt { display: none; }
 .edge.rework .line { stroke-dasharray: 5 4; }
 .part { fill: var(--ink); opacity: 0.62; }
-.e-risk .line { stroke: var(--amber-ink); stroke-width: 1.5; stroke-dasharray: 6 4; }
+/* Between halls a part holds a readable size at every zoom (--pm is set per link) and is
+   outlined in the ground colour, so it stands off the line it rides even when both share a colour. */
+.edge.big .part { opacity: 1; }
+.edge.big .part rect { stroke: var(--ground); stroke-width: 3; paint-order: stroke; vector-effect: non-scaling-stroke; transform: scale(max(1, var(--pm, 0) * var(--ik, 0))); }
+/* .edge.e-* so the state colour also wins over .edge.big .line */
+.edge.e-risk .line { stroke: var(--amber-ink); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .e-risk .part { fill: var(--amber-ink); opacity: 0.9; }
-.e-alert .line { stroke: var(--red); stroke-width: 2; }
+.edge.e-alert .line { stroke: var(--red); stroke-width: 2; }
 .e-alert .part { fill: var(--red); opacity: 1; }
 .link-label text { font-size: 10px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; fill: var(--ink-2); paint-order: stroke; stroke: var(--ground); stroke-width: 4px; stroke-linejoin: round; }
 .link-label.e-alert text { fill: var(--red); }
