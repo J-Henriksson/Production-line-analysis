@@ -1,4 +1,7 @@
-// Ripple: one flaw at three altitudes.
+// Ripple: one flaw at three altitudes, and which fault to fix first.
+//
+// Beside the timelines every open fault is ranked by what fixing it saves, with
+// the first thing to do about it and the machines where faults stack on each other.
 //
 // Three tiers of timelines share one clock. The plant has two lanes (its
 // quality index and the money at risk), every hall has one, every machine has
@@ -10,8 +13,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { CAMS, HALLS, HALL_BY_ID, STATIONS, STATION_BY_ID, stationsOf, type HallId } from '../data/plant';
 import { SCENARIO_BY_ID, type Scenario } from '../data/scenarios';
-import { TICK, TIME_SCALE, activeIncidents, hallSummary, nodeState, plantMin, useSim } from '../sim/store';
-import { BLAST, DRIFT, STEP_LABEL, isHit, plantReach, stepFrom, stepStates, type StepState } from '../sim/ripple';
+import { TICK, TIME_SCALE, activeIncidents, hallSummary, nodeState, plantMin, useSim, type IncidentRT } from '../sim/store';
+import { BLAST, DRIFT, STEP_LABEL, isHit, plantReach, rankFaults, stepFrom, stepStates, type RankedFault, type StepState } from '../sim/ripple';
 import { CAP, PQI_BAND, ageAt, at, fitSpan, machV, onTape, prodV, story, tape, tapeLen } from '../sim/tape';
 import { fmtSEK, sek as sekShort } from '../sim/money';
 import { selectStation } from '../map/dynamic';
@@ -134,10 +137,12 @@ export function Ripple() {
   const [over, setOver] = useState<Over>({});
   const [playing, setPlaying] = useState<Playing>(() => (arrivalDue() ? 'arrival' : false));
   const [hot, setHot] = useState<string | null>(null);
-  const open = activeIncidents(incidents);
-  const withStates = open.map(({ sc, inc }) => ({ sc, inc, states: stepStates(sc, inc, st, support) }));
-  const reach = plantReach(st, withStates);
-  const calm = reach.hit === 0 && reach.exposed === 0;
+  const [pick, setPick] = useState<string | null>(null);
+  const t = useSim((s) => s.t);
+  const threshold = useSim((s) => s.threshold);
+  const ranked = rankFaults({ incidents, st, support, t, threshold });
+  // the fault whose prices and route are spelled out: the one picked, else the one most worth fixing
+  const shown = ranked.find((f) => f.sc.id === pick) ?? ranked[0];
 
   useEffect(() => {
     if (!canPlay) setPlaying(false);
@@ -155,7 +160,7 @@ export function Ripple() {
         <div className="pg-title">
           <h1>Ripple</h1>
           <p>
-            One flaw on three sets of timelines that share a clock: the plant, each hall, each machine. Colour appears only where something has left its own normal, so a flaw shows up in one machine, lifts its hall, then moves the plant.
+            Which fault to fix first, and how each one spreads. The timelines share one clock across the plant, each hall and each machine, and colour appears only where something has left its own normal. The list beside them ranks every open fault by the money that fixing it saves.
           </p>
         </div>
         <div className="rp-ctl">
@@ -205,15 +210,8 @@ export function Ripple() {
         </section>
 
         <aside className="rp-side">
-          {calm && open.length === 0 && (
-            <section className="rs">
-              <h2>Nothing is travelling</h2>
-              <p className="rs-lead">All {STATIONS.length} machines are inside their own normal.</p>
-            </section>
-          )}
-          {withStates.map(({ sc, states }) => (
-            <IncidentSide key={sc.id} sc={sc} states={states} hot={hot} setHot={setHot} />
-          ))}
+          <FixFirst ranked={ranked} incidents={incidents} shown={shown?.sc.id ?? null} pick={setPick} hot={hot} setHot={setHot} />
+          {shown && <IncidentSide key={shown.sc.id} sc={shown.sc} states={shown.states} hot={hot} setHot={setHot} />}
           <Blast />
         </aside>
       </div>
@@ -1153,6 +1151,166 @@ function laneAt(L: Lay, y: number): { kind: 'index' | 'money' | 'hall' | 'statio
 }
 
 // ---------------------------------------------------------------------------
+
+const names = (ids: string[]) => {
+  // machines by name, faults by case code (with a hyphen that does not break across lines)
+  const list = ids.map((id) => STATION_BY_ID[id]?.name ?? SCENARIO_BY_ID[id].code.replace('-', '\u2011'));
+  return list.length < 2 ? list.join() : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+};
+
+/** Where a fault lands on machines another fault has also moved, one sentence per set of faults it meets. */
+function meetLines(f: RankedFault) {
+  const groups = new Map<string, { others: string[]; held: string[]; degrading: string[]; breached: string[] }>();
+  for (const m of f.meets) {
+    const others = [...m.others].sort((a, b) => SCENARIO_BY_ID[a].code.localeCompare(SCENARIO_BY_ID[b].code));
+    const key = others.join();
+    const g = groups.get(key) ?? { others, held: [], degrading: [], breached: [] };
+    (!m.compound ? g.held : m.level === 2 ? g.breached : g.degrading).push(m.station);
+    groups.set(key, g);
+  }
+  const out: { text: string; worse: boolean }[] = [];
+  for (const g of groups.values()) {
+    const who = names(g.others);
+    const be = (ids: string[]) => `${names(ids)} ${ids.length > 1 ? 'are' : 'is'}`;
+    if (g.breached.length) out.push({ worse: true, text: `${be(g.breached)} past ${g.breached.length > 1 ? 'their limits' : 'its limit'} only together with ${who}.` });
+    if (g.degrading.length) out.push({ worse: true, text: `${be(g.degrading)} degrading only together with ${who}.` });
+    if (g.held.length) out.push({ worse: false, text: `${be(g.held)} also held down by ${who}.` });
+  }
+  return out;
+}
+
+interface FixFirstProps {
+  ranked: RankedFault[];
+  incidents: Record<string, IncidentRT>;
+  shown: string | null;
+  pick: (id: string) => void;
+  hot: string | null;
+  setHot: (k: string | null) => void;
+}
+
+/** Every open fault, the one most worth fixing on top: what it saves, what the fix costs, what to do first. */
+function FixFirst({ ranked, incidents, shown, pick, hot, setHot }: FixFirstProps) {
+  const fixed = Object.values(incidents)
+    .filter((i) => i.resolvedAt != null)
+    .sort((a, b) => b.resolvedAt! - a.resolvedAt!)
+    .map((i) => SCENARIO_BY_ID[i.id]);
+  const moved = new Set(ranked.flatMap((f) => f.touches)).size;
+  const total = ranked.reduce((a, f) => a + f.saves, 0);
+  const kept = fixed.reduce((a, sc) => a + sc.impact.exposure, 0);
+  const n = ranked.length;
+  return (
+    <section className="rs fix">
+      <header className="rs-h">
+        <h2>{n ? 'Fix first' : fixed.length ? 'Nothing left to fix' : 'Nothing to fix'}</h2>
+        {n > 0 && <small>ranked by SEK saved</small>}
+      </header>
+      <p className="rs-lead">
+        {n === 0 ? (
+          <>All {STATIONS.length} machines are inside their own normal{fixed.length ? ' or on their way back to it' : ''}.</>
+        ) : moved === 0 ? (
+          <>{n === 1 ? 'One fault is open' : `${n} faults are open`}. No machine has measurably drifted yet, so this is the cheapest moment to act.</>
+        ) : n === 1 ? (
+          <>
+            <b>{moved} {moved === 1 ? 'machine has' : 'machines have'}</b> drifted, and {moved === 1 ? 'it traces' : 'they trace'} back to <b>one fault</b>. Fix it where it starts and {moved === 1 ? 'it clears' : 'they clear together'}.
+          </>
+        ) : (
+          <>
+            <b>{moved} machines</b> have drifted, and they trace back to <b>{n} faults</b> worth <b>SEK {fmtSEK(total)}</b> together. Start at the top.
+          </>
+        )}
+      </p>
+      {n > 0 && (
+        <ol className="fx">
+          {ranked.map((f, i) => {
+            const { sc } = f;
+            const first = sc.ladder[0];
+            const act = sc.actions[0];
+            const on = shown === sc.id;
+            return (
+              <li
+                key={sc.id}
+                className={`${on && n > 1 ? 'on' : ''} ${hot?.startsWith(`${sc.id}:`) ? 'hot' : ''}`}
+                onClick={() => pick(sc.id)}
+                onMouseEnter={() => setHot(`${sc.id}:`)}
+                onMouseLeave={() => setHot(null)}
+              >
+                <i className="fx-n">{i + 1}</i>
+                <div className="fx-m">
+                  <div className="fx-top">
+                    <button className="fx-name" onClick={() => pick(sc.id)} aria-pressed={on} title="Show this fault's prices and route below">
+                      {sc.short}
+                    </button>
+                    <b><small>SEK</small> {fmtSEK(f.saves)}</b>
+                  </div>
+                  <div className="fx-sub">
+                    <span><span className="mono">{sc.code}</span> · cause: {sc.steps[0].title}</span>
+                    <span>saved by fixing it</span>
+                  </div>
+                  <div className="fx-bar" title={`SEK ${fmtSEK(f.atRisk)} of the SEK ${fmtSEK(f.saves)} is at risk right now`}>
+                    <div style={{ width: `${Math.min(100, (f.atRisk / f.saves) * 100)}%` }} />
+                  </div>
+                  <div className="fx-sub">
+                    <span>{f.atRisk >= 1 ? <><em>SEK {fmtSEK(f.atRisk)}</em> of it at risk now</> : 'none of it at risk yet'}</span>
+                    <span title={`${first.action}: SEK ${first.per.toLocaleString('sv-SE')} × ${first.units.toLocaleString('sv-SE')} units`}>
+                      fix costs SEK {fmtSEK(f.fixCost)} · {Math.round(f.saves / f.fixCost)}× back
+                    </span>
+                  </div>
+                  <ul className="fx-why">
+                    {f.touches.length > 0 && (
+                      <li>
+                        {f.meets.length === 0
+                          ? `Fixing it clears ${f.touches.length === 1 ? 'the one machine' : `all ${f.touches.length} machines`} it has moved.`
+                          : f.clears.length
+                            ? `Fixing it clears ${f.clears.length} of the ${f.touches.length} machines it has moved.`
+                            : `It has moved ${f.touches.length} ${f.touches.length === 1 ? 'machine' : 'machines'}, none of them alone.`}
+                      </li>
+                    )}
+                    {meetLines(f).map((m, j) => (
+                      <li key={j} className={m.worse ? 'worse' : ''}>{m.text}</li>
+                    ))}
+                  </ul>
+                  <div className="fx-do">
+                    <p>
+                      <em>Do first</em>
+                      {act.label}
+                      <small>{act.owner} · {sc.actions.length - 1} more in the case</small>
+                    </p>
+                    <button
+                      className={`btn sm ${i === 0 ? 'solid' : 'line'}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        useUI.getState().investigate(sc.id);
+                      }}
+                    >
+                      Open case
+                    </button>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {fixed.length > 0 && (
+        <div className="fx-done">
+          <h3>
+            <span>Fixed today</span>
+            <b><small>SEK</small> {fmtSEK(kept)} kept</b>
+          </h3>
+          <ul>
+            {fixed.map((sc) => (
+              <li key={sc.id}>
+                <Icon name="check" size={12} />
+                <span>{sc.short} <span className="mono">{sc.code}</span></span>
+                {fixed.length > 1 && <span className="mono">{fmtSEK(sc.impact.exposure)}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
 
 function IncidentSide({ sc, states, hot, setHot }: { sc: Scenario; states: StepState[]; hot: string | null; setHot: (k: string | null) => void }) {
   const max = Math.max(...sc.ladder.map((r) => r.per));

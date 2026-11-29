@@ -1,12 +1,13 @@
 // Ripple: how one flaw travels through the plant.
-// Turns a scenario's causal steps into live state, map geometry and reach figures.
+// Turns a scenario's causal steps into live state, map geometry and reach figures,
+// and ranks the open faults by what fixing each one saves.
 
 import {
   DOWNSTREAM, FIELD_COST, FLOWS, HALLS, LINKS, SERVICES, STATIONS, STATION_BY_ID, flowPoints, hallOfNode, linkPoints, worldPos,
   type HallId, type Pt,
 } from '../data/plant';
 import type { RippleStep, Scenario } from '../data/scenarios';
-import type { IncidentRT, StationRT } from './store';
+import { M_FAULT, M_WARN, WARN_BAND, activeIncidents, effectFor, type IncidentRT, type StationRT } from './store';
 
 /** cause = where it started · breach = below threshold · degrading = inside the warning band
  *  drift = measurably off but within limits · exposed = will be reached · pending = not reached */
@@ -187,3 +188,91 @@ export function atRisk(sc: Scenario, states: StepState[]) {
   return all ? sc.impact.exposure * Math.min(1, landed / all) : 0;
 }
 export const ladderSek = (sc: Scenario) => sc.ladder.map((r) => r.per * r.units);
+
+// ---------------------------------------------------------------------------
+// Worth: which fault to fix first
+// ---------------------------------------------------------------------------
+
+/** A machine that two or more open faults have landed on. */
+export interface Meeting {
+  station: string;
+  others: string[]; // the other faults that land there, by scenario id
+  level: 0 | 1 | 2; // where their drifts put it together: inside limits, degrading, past the limit
+  /** Worse together than any one of the faults there makes it alone. */
+  compound: boolean;
+}
+
+export interface RankedFault {
+  sc: Scenario;
+  inc: IncidentRT;
+  states: StepState[];
+  /** SEK kept by fixing it: its whole exposure, the same sum the saved counter gains when the fix is approved. */
+  saves: number;
+  atRisk: number; // how much of that is in play already
+  fixCost: number; // SEK to stop it at its source: the first rung of its ladder
+  touches: string[]; // machines it has measurably moved
+  clears: string[]; // of those, the ones no other fault holds down: back to normal once this one is fixed
+  meets: Meeting[];
+}
+
+/** 0 inside limits, 1 degrading, 2 past the limit: where a machine sits once a flaw has moved it this far. */
+const levelAt = (id: string, product: number, machine: number, thr: number): 0 | 1 | 2 => {
+  const d = STATION_BY_ID[id];
+  const conf = d.baseline - product;
+  const health = d.health - machine;
+  const p = d.machineOnly ? 0 : conf < thr ? 2 : conf < thr + WARN_BAND ? 1 : 0;
+  const m = health < M_FAULT ? 2 : health < M_WARN ? 1 : 0;
+  return p > m ? p : m;
+};
+
+/**
+ * The open faults, the one most worth fixing first. Each carries what fixing it saves, what the fix
+ * costs at its source, the machines it would clear, and where it lands on a machine another fault
+ * has also moved: there the drifts add up, so two small faults can breach a limit neither reaches alone.
+ */
+export function rankFaults(s: { incidents: Record<string, IncidentRT>; st: Record<string, StationRT>; support: number; t: number; threshold: number }): RankedFault[] {
+  const open = activeIncidents(s.incidents);
+  // what each fault does on its own to every machine it has reached
+  const own = open.map(({ sc, inc }) => {
+    const at: Record<string, { p: number; m: number }> = {};
+    for (const id of new Set([...sc.effects, ...sc.machine].map((e) => e.station))) {
+      const p = STATION_BY_ID[id].machineOnly ? 0 : effectFor(sc, inc, id, s.t);
+      const m = effectFor(sc, inc, id, s.t, sc.machine);
+      if (p > DRIFT || m > DRIFT) at[id] = { p, m };
+    }
+    return at;
+  });
+  return open
+    .map(({ sc, inc }, k) => {
+      const states = stepStates(sc, inc, s.st, s.support);
+      const touches = Object.keys(own[k]);
+      const meets: Meeting[] = [];
+      for (const id of touches) {
+        const there = open.map((_, j) => j).filter((j) => own[j][id]);
+        if (there.length < 2) continue;
+        let p = 0;
+        let m = 0;
+        let alone = 0;
+        for (const j of there) {
+          p += own[j][id].p;
+          m += own[j][id].m;
+          alone = Math.max(alone, levelAt(id, own[j][id].p, own[j][id].m, s.threshold));
+        }
+        const level = levelAt(id, p, m, s.threshold);
+        meets.push({ station: id, others: there.filter((j) => j !== k).map((j) => open[j].sc.id), level, compound: level > alone });
+      }
+      const first = sc.ladder[0];
+      return {
+        sc,
+        inc,
+        states,
+        saves: sc.impact.exposure,
+        atRisk: atRisk(sc, states),
+        fixCost: first.per * first.units,
+        touches,
+        clears: touches.filter((id) => !meets.some((x) => x.station === id)),
+        meets,
+      };
+    })
+    .sort((a, b) => b.saves - a.saves);
+}

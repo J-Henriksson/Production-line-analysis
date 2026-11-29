@@ -782,6 +782,40 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--rule); 
 .rs-h span { font-size: 11px; color: var(--red); font-weight: 600; }
 .rs-lead { font-size: 12.5px; color: var(--ink-2); line-height: 1.5; margin: 5px 0 11px; }
 .rs-lead b { color: var(--ink); font-weight: 650; }
+/* fix first: the open faults, the one that saves most on top */
+.rs-h small { font-size: 10.5px; color: var(--ink-3); white-space: nowrap; }
+.fx > li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 11px; padding: 11px 0 13px; border-top: 1px solid var(--rule-2); cursor: pointer; }
+.fx > li:first-child { border-top-color: var(--ink); }
+.fx > li.on { background: var(--paper); box-shadow: -8px 0 0 var(--paper), 8px 0 0 var(--paper); }
+.fx-n { font-style: normal; font-family: var(--mono); font-size: 10px; font-weight: 600; width: 18px; height: 18px; display: grid; place-items: center; border: 1px solid var(--ink-3); color: var(--ink-2); margin-top: 1px; }
+.fx > li:first-child .fx-n { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+.fx-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.fx-name { font-size: 14px; font-weight: 650; font-stretch: 92%; line-height: 1.2; min-width: 0; }
+.fx > li:hover .fx-name, .fx > li.hot .fx-name { text-decoration: underline; }
+.fx-top b { flex: none; font-size: 21px; font-weight: 600; font-stretch: 80%; line-height: 1; color: var(--green); white-space: nowrap; }
+.fx-top b small, .fx-done h3 b small { font-size: 10.5px; font-weight: 500; font-stretch: 100%; color: var(--ink-3); }
+.fx-sub { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 12px; font-size: 11px; line-height: 1.45; color: var(--ink-3); margin-top: 2px; }
+.fx-sub > span:first-child { color: var(--ink-2); }
+.fx-sub em { font-style: normal; font-weight: 650; color: var(--red); }
+.fx-bar { height: 6px; background: var(--rule-2); margin: 8px 0 3px; }
+.fx-bar div { height: 100%; background: var(--red); transition: width 0.4s; }
+.fx-why { margin-top: 7px; }
+.fx-why li { position: relative; padding-left: 11px; font-size: 11.5px; line-height: 1.45; color: var(--ink-2); }
+.fx-why li + li { margin-top: 2px; }
+.fx-why li::before { content: ''; position: absolute; left: 0; top: 6px; width: 5px; height: 5px; background: var(--ink-3); }
+.fx-why .worse { color: var(--ink); }
+.fx-why .worse::before { background: var(--red); }
+.fx-do { display: flex; align-items: flex-end; gap: 12px; margin-top: 9px; padding-top: 8px; border-top: 1px dotted var(--rule); }
+.fx-do p { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; line-height: 1.3; }
+.fx-do em { display: block; font-style: normal; font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 2px; }
+.fx-do small { display: block; font-size: 10.5px; font-weight: 400; color: var(--ink-3); margin-top: 1px; }
+.fx-done { border-top: 1px solid var(--rule-2); padding-top: 9px; }
+.fx + .fx-done { border-top-color: var(--ink); }
+.fx-done h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; font-weight: 650; margin-bottom: 4px; }
+.fx-done h3 b { font-size: 17px; font-weight: 600; font-stretch: 84%; color: var(--green); white-space: nowrap; }
+.fx-done li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 3px 0; font-size: 12px; color: var(--ink-2); }
+.fx-done li .ic { color: var(--green); }
+.fx-done li .mono { font-size: 10.5px; color: var(--ink-3); }
 .ladder li { padding: 8px 0 9px; border-top: 1px solid var(--rule-2); }
 .ld-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .ld-top b { font-size: 12.5px; font-weight: 650; }

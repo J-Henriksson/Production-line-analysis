@@ -248,9 +248,10 @@ In the seal incident the cause is a seal lot that is 2 Shore A softer than usual
 The left rail lists these stops in order as they happen, and the same route is marked on the plant. The **Ripple** page puts the whole thing on one screen:
 
 <p align="center">
-<img src="docs/shots/ripple.jpg" width="100%" alt="Ripple page: timelines for the plant, each hall and each machine on one clock, the flaw stepping from lane to lane, and the cost of stopping it at each stage" />
+<img src="docs/shots/ripple.jpg" width="100%" alt="Ripple page: timelines for the plant, each hall and each machine on one clock, two flaws stepping from lane to lane, and beside them the open faults ranked by what fixing each one saves" />
 </p>
 
+- **Fix first.** Every open fault, ranked by the money that fixing it saves. Each one shows how much of that is at risk already, what the fix costs at its source, the first action and who owns it, and a button into the case. It also says how many of the drifting machines trace back to that one fault, and where two faults land on the same machine: their drifts add up there, so a machine can be past its limit only because of both. Picking a fault shows its prices and its route below. Once a fault is fixed it moves to *Fixed today* with the money kept.
 - **Three sets of timelines, one clock.** The plant has two lanes: its quality index and the money at risk. Every hall has a lane that follows its worst machine. Every machine has a lane where red is the product drifting from its own normal and the thin line under it is the machine doing the same. A flaw starts in one machine lane, lifts its hall lane, then moves the plant lanes. A line joins the moments it landed at each machine, and each stop is numbered to match the list beside it.
 - **Zoom between them.** *Follow the flaw* opens each hall into its machines as the flaw reaches it. *Plant*, *Halls* and *Machines* show one tier at a time, and any hall opens or closes on a click. Moving the pointer across the chart reads every lane at that moment.
 - **What has not happened yet.** To the right of *now*: hatching on lanes that are exposed but not yet reached, an arrow where a breach is predicted, and the money at risk climbing to the full exposure if nothing is done.
@@ -408,11 +409,11 @@ npm run build      # static bundle in dist/
 2. **Watch Seal Press S3.** It gets a blue *breach predicted* chip, then turns red. Amber spreads downstream, and the route of the flaw is marked back to the supplier lot.
 3. **Read the rail.** The cause is a seal lot that passed incoming QC. Nothing was out of spec.
 4. **Scroll into Seal Press S3.** The camera plays on the machine: product in red, machine health normal, so the cause is the material. Click it for the full sheet and the **3D model**.
-5. **Ripple view.** The incident plays back on three sets of timelines: one machine, then its hall, then the plant's money at risk. Then the price ladder: 200× between the dock and the field.
+5. **Ripple view.** The incident plays back on three sets of timelines: one machine, then its hall, then the plant's money at risk. *Fix first* says what fixing it saves and what to do first. Then the price ladder: 200× between the dock and the field.
 6. **Open case.** Walk through the evidence and the SEK 2.38M exposure, then **Approve**. S3 recovers and *Saved through quality control* jumps by the same amount.
 7. **Architecture.** The same flaw's path through the system, and the write-back after approval.
 8. **Report.** The same shift as a PDF: download it and open the incident page with its signature line.
-9. **Compressed air (`4`).** A compressor filter clogs and five machines in Assembly drift together: the machine-side version of the same story.
+9. **Compressed air (`4`).** A compressor filter clogs and five machines in Assembly drift together: the machine-side version of the same story. Start it while the seal flaw is still open and the Ripple page ranks the two.
 
 | Key | Action |
 |---|---|
@@ -436,7 +437,7 @@ URL flags: `?auto=0` opens with no scenario running; `?theme=light` or `?theme=d
 | [`src/data/feeds.ts`](src/data/feeds.ts) | The camera source for each station |
 | [`src/data/architecture.ts`](src/data/architecture.ts) | Boxes, arrows and tables on the Architecture page |
 | [`src/sim/store.ts`](src/sim/store.ts) | Live plant state: product confidence, machine health, OEE, forecasts, downstream exposure |
-| [`src/sim/ripple.ts`](src/sim/ripple.ts) | Step states, routes along the conveyors, reach figures, money at risk |
+| [`src/sim/ripple.ts`](src/sim/ripple.ts) | Step states, routes along the conveyors, reach figures, money at risk, the ranking of open faults |
 | [`src/sim/tape.ts`](src/sim/tape.ts) | The 20 minutes of history the Ripple page draws from: drift per machine, per hall and for the plant |
 | [`src/sim/money.ts`](src/sim/money.ts) | How SEK figures are written |
 | [`src/report/`](src/report) | The PDF report: what it says ([`data.ts`](src/report/data.ts)), how the pages are laid out ([`layout.ts`](src/report/layout.ts)), and the writer that turns them into a file ([`pdf.ts`](src/report/pdf.ts)) |

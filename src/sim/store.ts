@@ -11,6 +11,8 @@ export type MachState = 'ok' | 'warn' | 'fault';
 /** Machine health below these raises a warning, then a fault. Fixed: wear is not a matter of taste. */
 export const M_WARN = 0.86;
 export const M_FAULT = 0.74;
+/** Product confidence this far above the alert threshold already counts as degrading. */
+export const WARN_BAND = 0.05;
 
 export const TICK = 0.5; // seconds per sim tick
 export const HIST = 240; // samples kept (2 min)
@@ -167,7 +169,8 @@ function initPlantHist(st: Record<string, StationRT>) {
   return h;
 }
 
-function effectFor(sc: Scenario, inc: IncidentRT, station: string, t: number, list = sc.effects) {
+/** How far one incident alone moves a station at sim time `t`: product by default, machine with `sc.machine`. */
+export function effectFor(sc: Scenario, inc: IncidentRT, station: string, t: number, list = sc.effects) {
   let e = 0;
   for (const ef of list) {
     if (ef.station !== station) continue;
@@ -185,7 +188,7 @@ function nextMach(prev: MachState, h: number): MachState {
 }
 
 function nextStatus(prev: Status, c: number, thr: number): Status {
-  const warnT = thr + 0.05;
+  const warnT = thr + WARN_BAND;
   if (prev === 'alert' && c < thr + 0.012) return 'alert';
   if (c < thr) return 'alert';
   if (prev === 'warn' && c < warnT + 0.01) return 'warn';
