@@ -1,0 +1,9 @@
+# Left out of the upload to Databricks (npm run deploy): the app needs none of these to build or run.
+# node_modules, dist and .env are already left out because .gitignore lists them.
+docs
+.github
+README.md
+pitch.md
+databricks-mvp-plan.md
+hackathon-brief-manufacturing-quality-detective.md
+.env.example

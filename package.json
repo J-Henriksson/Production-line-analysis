@@ -8,7 +8,9 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "preview": "vite preview",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "server": "node --env-file-if-exists=.env server/index.js",
+    "deploy": "databricks sync . /Workspace/Hackathon/Teams/team-road2air/inspektor --exclude-from .syncignore && databricks apps deploy inspektor --source-code-path /Workspace/Hackathon/Teams/team-road2air/inspektor"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.0",
