@@ -165,7 +165,39 @@ Defects are priced at half the value of the part where they are found (the rest 
 <br/><sub>Six of the 37 line cameras. Top row: three stations below threshold. Bottom row: three running normally.</sub>
 </p>
 
-Each station runs a video classifier over short clips from its camera. Inspektor is designed around [V-JEPA 2][vjepa2], Meta's self-supervised video model, with a small classification head per station. Opening a node shows everything that model knows:
+The [inspection plan](#inspection-plan-how-each-station-is-watched) starts with the flaw a station needs to catch. For a camera check, the choice depends on what makes the flaw visible and what examples are available.
+
+**Defect photos are hard to collect.** On a healthy line, failures are rare. A team setting up a detector for a new part can spend time waiting for those failures, then marking each defect by hand. The work instruction and approved parts are available much earlier. [Research on data scarcity in industrial inspection](https://www.mdpi.com/1999-4893/19/4/259)
+
+```mermaid
+---
+config:
+  flowchart:
+    wrappingWidth: 204
+    nodeSpacing: 14
+    rankSpacing: 32
+---
+flowchart LR
+  accTitle: Choosing a camera check and where a vision-language model helps
+  accDescr: OpenCV measures a visible feature, YOLOv8 locates known defects, and V-JEPA 2 supports checks where motion matters. YOLOv8 can send a flagged frame to a proposed vision-language model for an explanation. A new part with few labelled defects can use the same model with approved photos and work instructions to screen early units.
+  check(["What does the station need to check?"])
+  check --> measure["`**Measure a known feature**
+  OpenCV tracks the press tool`"]
+  check --> still["`**Find a known visible defect**
+  YOLOv8 locates a missing screw`"]
+  check --> motion["`**Judge how a cycle unfolds**
+  V-JEPA 2 + classifier checks seal motion`"]
+  newPart["`**New part with few defect photos**
+  Work instruction + approved photos`"]
+  still -->|Explain a flagged result| vlm["`**Vision-language model (proposed)**
+  Compares the part with the approved reference`"]
+  newPart -->|Screen the first units| vlm
+```
+
+- **After a YOLOv8 flag.** The VLM compares the close-up with the reference and describes the visible difference for the quality lead.
+- **When defect examples are scarce.** The VLM uses approved parts and the work instruction to flag possible issues on the first units. The quality engineer can start testing the inspection before a labelled defect set exists and validate it before using it on the line. [Research on inspection from good examples](https://arxiv.org/abs/2303.14814)
+
+Open a station to see the inspection evidence alongside the machine readings.
 
 <p align="center">
 <img src="docs/shots/station-live.jpg" width="100%" alt="Seal Press S3 station panel with the line camera, model view, confidence figures and the confidence chart crossing the threshold" />
@@ -360,7 +392,7 @@ Two more tables say what a part is worth as it leaves each station and which sta
 
 **2. It needs a camera, not an integration project.** The visual signal comes from a standard camera pointed at the process. Machine telemetry and MES data make the detective smarter, but the map is useful before any of that is connected.
 
-**3. A few hundred clips per station.** One frozen video backbone is shared by every camera. Each new station adds a small head trained on a short set of labelled clips. The prediction-error score works from day one, before any labels exist.
+**3. Train for the checks that need it.** Stations that check how a process moves can share the frozen [V-JEPA 2][vjepa2] video encoder and train a small classifier on labelled cycles. A finished-part inspection can start with a still image or a visual measurement.
 
 **4. It runs where the data already lives.** Inspektor is built to run inside the manufacturer's own Databricks workspace, under Unity Catalog, so production and customer data are never copied to an outside system.
 
@@ -372,7 +404,7 @@ The app has an **Architecture** page that draws this design box by box. Click a 
 <img src="docs/shots/architecture.jpg" width="100%" alt="Architecture page: cameras and systems of record feeding a governed lakehouse, a ripple engine and detective agent, and a human approval step before write-back" />
 </p>
 
-In short:
+The diagram follows a motion check from the camera to the case file. Image and measurement checks can record findings in the same tables.
 
 ```mermaid
 flowchart LR
@@ -399,7 +431,7 @@ flowchart LR
 
 | Part of Inspektor | Databricks building block |
 |---|---|
-| A camera node and its confidence score | Video encoder plus per-station head on Model Serving; inference events land in a Delta table |
+| A motion check and its confidence score | Video encoder plus per-station head on Model Serving; inference events land in a Delta table |
 | The plant and floor map | The same config, generated from the line layout or MES routing |
 | Evidence and the route of a flaw | Joins across vision, MES, ERP, CRM and telemetry tables in Unity Catalog, with lineage |
 | The Ripple page | A job that walks the genealogy graph (serial → batch → lot, machine, shift → customer) downstream from a drifting station |
