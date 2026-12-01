@@ -5,7 +5,8 @@ import {
   type Assumptions, type Method, type Plan, type StationPolicy,
 } from '../data/policy';
 
-const KEY = 'inspektor-plan-v1';
+// v2: the default plan became a video model on every station; plans saved before that start again from it
+const KEY = 'inspektor-plan-v2';
 
 interface Saved {
   plan: Plan;

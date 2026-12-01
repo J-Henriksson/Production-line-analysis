@@ -652,7 +652,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
           <button className={source === 'device' ? 'on' : ''} onClick={() => setSource((x) => (x === 'line' ? 'device' : 'line'))} title="Point this device's camera at a part and run the same overlay on it">
             {source === 'device' ? 'Back to line' : 'Use my camera'}
           </button>
-          {onTwin && <button onClick={onTwin} title="The station as a 3D model"><Icon name="cube" size={13} /></button>}
+          {onTwin && <button className="t3d" onClick={onTwin} title="The station as a 3D model"><Icon name="cube" size={14} /><span>3D model</span></button>}
           <button onClick={() => wrapRef.current?.requestFullscreen?.()} title="Fullscreen"><Icon name="expand" size={13} /></button>
         </div>
       </div>

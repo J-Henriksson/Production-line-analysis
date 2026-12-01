@@ -5,7 +5,8 @@
 //   method     what watches the product: a video model, an image model, a sensor rule, ...
 //   threshold  the confidence below which the station raises an alert
 // A method only sees some flaws. That is what makes the plan matter: take the camera off the seal
-// press and the soft-seal incident is caught at the leak test instead, at four times the price.
+// press and the soft-seal incident is next caught where a leak rate is measured, at many times the
+// price, or not until the field.
 
 import { DOWNSTREAM, STATIONS, STATION_BY_ID, type Equip, type StationDef } from './plant';
 import type { Effect, LadderRung, Scenario } from './scenarios';
@@ -77,23 +78,13 @@ export function seenBy(ef: Effect, def: StationDef, m: Method) {
 }
 
 // ---------------------------------------------------------------------------
-// The default plan: what a sensible plant runs today. Cameras on the processes that move,
-// image checks on the visual gates, sensors where the test is a measurement.
+// The default plan: a video model on every station that makes a product, so every station sheet
+// opens on its camera. The utilities make no product and have no camera. Any station can be put on
+// another method from its sheet or from the plan page.
 // ---------------------------------------------------------------------------
 
-const DEFAULT_METHOD: Record<Equip, Method> = {
-  press: 'video', robot: 'video', cnc: 'video', mill: 'video', oven: 'video', booth: 'video',
-  wash: 'image', bench: 'image', kiosk: 'image', dock: 'image',
-  cmm: 'sensor', test: 'sensor', pallet: 'sensor', util: 'none',
-};
-/** The same stations, in the default plan. */
-const METHOD_OVERRIDE: Record<string, Method> = {
-  A3: 'sensor', // seal hardness: a durometer reading
-  E3: 'acoustic', // vibration and noise test
-};
-
 export function defaultPolicy(def: StationDef): StationPolicy {
-  return { method: def.machineOnly ? 'none' : METHOD_OVERRIDE[def.id] ?? DEFAULT_METHOD[def.equip], threshold: DEFAULT_THRESHOLD };
+  return { method: def.machineOnly ? 'none' : 'video', threshold: DEFAULT_THRESHOLD };
 }
 export const defaultPlan = (): Plan => Object.fromEntries(STATIONS.map((s) => [s.id, defaultPolicy(s)]));
 
