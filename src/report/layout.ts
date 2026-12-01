@@ -1,12 +1,17 @@
 // The report, laid out once as a list of plain drawing instructions per page.
 // The Report page shows the list as SVG and the PDF writer draws the same list,
 // so what is on screen and what lands in the file cannot drift apart.
+//
+// A person can write over the wording before the report goes out (see edits.ts). The layout takes
+// those changes in, and says where on its page each passage that can be written over ended up,
+// so the Report page can let it be clicked.
 
 import { HALLS, HALL_BY_ID, STATION_BY_ID } from '../data/plant';
 import { STEP_LABEL, isHit, type StepState } from '../sim/ripple';
 import { fmtSEK } from '../sim/money';
 import { PQI_BAND } from '../sim/tape';
 import type { ReportData, ReportIncident } from './data';
+import { UNEDITED, type Edits } from './edits';
 
 /** A4, in points. Every coordinate below is in points too. */
 export const PAGE = { w: 595.28, h: 841.89 };
@@ -27,9 +32,43 @@ export type Prim =
   | { k: 'poly'; pts: number[]; fill?: string; stroke?: string; lw?: number }
   | { k: 'dot'; x: number; y: number; r: number; fill?: string; stroke?: string; lw?: number };
 
+/** A passage a person can write over, or a place where they can add a remark of their own: where it is on its page, and what it says. */
+export interface Field {
+  key: string;
+  /** What to call it in a list of changes. */
+  label: string;
+  page: number; // from 0
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** What it says now, and what the reading alone would say. */
+  text: string;
+  base: string;
+  edited: boolean;
+  /** Written against a reading that said something else. */
+  stale: boolean;
+  /** The reader's own words, with their line breaks. `empty` while none are written: nothing is printed, and the box is only where one would go. */
+  remark: boolean;
+  empty: boolean;
+}
+
+export interface ReportSection {
+  id: string;
+  title: string;
+  page: number;
+  pages: number;
+  /** Can be left out of the report, and has been. */
+  optional: boolean;
+  off: boolean;
+}
+
 export interface ReportDoc {
   pages: Prim[][];
-  sections: { title: string; page: number; pages: number }[];
+  sections: ReportSection[];
+  fields: Field[];
+  /** Passages written by hand, remarks included. */
+  edited: number;
   file: string;
   title: string;
 }
@@ -151,7 +190,75 @@ class Composer {
   pages: Prim[][] = [];
   p: Prim[] = [];
   y = 0;
+  fields: Field[] = [];
   private running = '';
+
+  constructor(private ed: Edits) {}
+
+  /** A passage as it stands: what was written over it, or else what the reading says. */
+  say(key: string, base: string) {
+    const e = this.ed.edits[key];
+    return e ? e.text.replace(/\s+/g, ' ').trim() : base;
+  }
+  /**
+   * Draw a passage a person can write over. `draw` is given the wording as it stands, and the box
+   * round whatever text it puts on the page is where that passage can be clicked. `room` widens
+   * the box to the space the passage has, so a short one is as easy to hit as a long one.
+   */
+  field<T>(key: string, label: string, base: string, draw: (s: string) => T, room = 0): T {
+    const e = this.ed.edits[key];
+    const text = this.say(key, base);
+    const page = this.p;
+    const from = page.length;
+    const out = draw(text);
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (let i = this.p === page ? from : 0; i < this.p.length; i++) {
+      const t = this.p[i];
+      if (t.k !== 'text') continue;
+      const tw = width(t.s, t.size, t.font, t.track);
+      const tx = t.align === 'right' ? t.x - tw : t.align === 'center' ? t.x - tw / 2 : t.x;
+      x0 = Math.min(x0, tx);
+      x1 = Math.max(x1, tx + tw);
+      y0 = Math.min(y0, t.y - t.size * 0.86);
+      y1 = Math.max(y1, t.y + t.size * 0.3);
+    }
+    if (x1 > x0) {
+      this.fields.push({ key, label, page: this.pages.length - 1, x: x0, y: y0, w: Math.max(x1 - x0, room), h: y1 - y0, text, base, edited: !!e, stale: !!e && e.base.trim() !== base.trim(), remark: false, empty: false });
+    }
+    return out;
+  }
+  /**
+   * A remark of the reader's own, at the cursor. Returns the height it took. While none is
+   * written nothing is printed and the height is 0: the page only keeps the place, in the middle
+   * of the `gap` above the cursor.
+   */
+  remark(key: string, label: string, gap: number) {
+    const text = (this.ed.edits[key]?.text ?? '').trim();
+    const at = { key, label, x: M, w: W, base: '', stale: false, remark: true };
+    if (!text) {
+      this.fields.push({ ...at, page: this.pages.length - 1, y: this.y - gap / 2, h: 0, text: '', edited: false, empty: true });
+      return 0;
+    }
+    const paras = text.split(/\n+/).map((s) => wrap(s, W - 24, 9.5, 'sans')).filter((l) => l.length);
+    const h = 21 + paras.reduce((a, l) => a + l.length * 13.5, 0) + (paras.length - 1) * 5 + 8;
+    this.need(h + gap);
+    const top = this.y;
+    this.rect(M, top, W, h, C.wash);
+    this.rect(M, top, 2, h, C.ink);
+    this.label('Remark', M + 12, top + 13, C.ink);
+    this.t('written by hand', R - 12, top + 13, 7.5, 'sans', C.ink3, { align: 'right' });
+    let y = top + 21;
+    for (const lines of paras) {
+      lines.forEach((l, i) => this.t(l, M + 12, y + 9.5 * 0.82 + i * 13.5, 9.5, 'sans', C.ink));
+      y += lines.length * 13.5 + 5;
+    }
+    this.fields.push({ ...at, page: this.pages.length - 1, y: top, h, text, edited: true, empty: false });
+    this.y = top + h;
+    return h;
+  }
 
   /** Start a new page. Every page after the first carries a running head. */
   page(running: string) {
@@ -225,13 +332,13 @@ class Composer {
     this.t(String(n), x, cy + s * 0.25, s * 0.68, 'monob', solid ? C.white : col, { align: 'center' });
   }
 
-  footers(d: ReportData) {
+  footers(d: ReportData, edited: number) {
     const total = this.pages.length;
     this.pages.forEach((p, i) => {
       this.p = p;
       this.line(M, PAGE.h - 44, R, PAGE.h - 44, C.rule, 0.5);
       this.t(clean(`${d.org.company} · ${d.org.site} · ${d.no} · ${day(d.at)}, ${hm(d.at)}`), M, PAGE.h - 32, 7.5, 'sans', C.ink3);
-      this.t('Demonstration data from a simulated plant.', M, PAGE.h - 22.5, 7, 'sans', C.ink3);
+      this.t(`Demonstration data from a simulated plant.${edited ? ` ${plural(edited, 'passage')} written by hand; the figures are as measured.` : ''}`, M, PAGE.h - 22.5, 7, 'sans', C.ink3);
       this.t(`Page ${i + 1} of ${total}`, R, PAGE.h - 32, 7.5, 'semi', C.ink2, { align: 'right' });
     });
   }
@@ -287,16 +394,17 @@ function summary(c: Composer, d: ReportData, pageOf: (id: string) => string) {
   c.t(d.no, R, 49.5, 8, 'mono', C.ink3, { align: 'right' });
   c.line(M, 58, R, 58, C.ink, 1);
 
-  c.t('Shift quality report', M, 92, 25, 'bold', C.ink);
-  c.t(clean(`${d.org.company} · ${d.org.site} · Shift B`), M, 109, 9.5, 'sans', C.ink2);
+  c.field('title', 'Title', 'Shift quality report', (s) => c.t(fit(s, W, 25, 'bold'), M, 92, 25, 'bold', C.ink));
+  c.field('subtitle', 'Plant and shift', `${d.org.company} · ${d.org.site} · Shift B`, (s) => c.t(fit(s, W - 130, 9.5, 'sans'), M, 109, 9.5, 'sans', C.ink2));
   c.t(`${day(d.at)} · ${hms(d.at)}`, R, 109, 8.5, 'mono', C.ink2, { align: 'right' });
 
   // the one paragraph a manager reads
   const open = d.incidents.some((i) => i.open);
   const top = 124;
-  const h = c.para(headline(d), M + 11, top, W - 11, 11.5, 16, 'sans', C.ink);
+  const h = c.field('summary', 'Summary', headline(d), (s) => c.para(s, M + 11, top, W - 11, 11.5, 16, 'sans', C.ink), W - 11);
   c.rect(M, top - 1, 2, h + 3, open ? C.red : C.ink);
   c.y = top + h + 20;
+  if (c.remark('remark.summary', 'Remark on the shift', 20)) c.y += 20;
 
   // four figures
   const below = (d.qiNormal - d.qi) * 100;
@@ -331,6 +439,7 @@ function summary(c: Composer, d: ReportData, pageOf: (id: string) => string) {
   });
   c.y += 24 + 18;
 
+  c.need(212); // a long remark above can push the chart to the next page
   timeline(c, d);
   c.y += 17;
   hallTable(c, d);
@@ -348,16 +457,19 @@ function summary(c: Composer, d: ReportData, pageOf: (id: string) => string) {
   for (const it of d.incidents) {
     c.need(rh);
     const col = it.open ? C.red : C.ink3;
-    const where = `${it.open ? 'Open' : 'Closed'} · ${pageOf(it.sc.id)}`;
-    const cause = `${it.sc.rootCause.title} · ${Math.round(it.sc.rootCause.confidence * 100)} % confidence`;
+    // an incident whose page is left out is still listed, without a page to point at
+    const page = pageOf(it.sc.id);
+    const where = `${it.open ? 'Open' : 'Closed'}${page ? ` · ${page}` : ''}`;
+    const id = `inc.${it.sc.id}`;
+    const conf = ` · ${Math.round(it.sc.rootCause.confidence * 100)} % confidence`;
     c.t(it.sc.code, M, c.y + 12, 8.5, 'monob', col);
     if (tight) {
-      c.t(fit(it.sc.title, W - 62 - 160, 9, 'semi'), M + 62, c.y + 12, 9, 'semi', C.ink);
+      c.field(`${id}.title`, `${it.sc.code} · Title`, it.sc.title, (s) => c.t(fit(s, W - 62 - 160, 9, 'semi'), M + 62, c.y + 12, 9, 'semi', C.ink));
       c.t(`SEK ${sekText(it.sc.impact.exposure)}`, R - 78, c.y + 12, 9, 'semi', col, { align: 'right' });
       c.t(where, R, c.y + 12, 8, 'sans', C.ink3, { align: 'right' });
     } else {
-      c.t(fit(it.sc.title, W - 62 - 96, 9.5, 'semi'), M + 62, c.y + 12, 9.5, 'semi', C.ink);
-      c.t(fit(cause, W - 62 - 96, 8, 'sans'), M + 62, c.y + 22, 8, 'sans', C.ink2);
+      c.field(`${id}.title`, `${it.sc.code} · Title`, it.sc.title, (s) => c.t(fit(s, W - 62 - 96, 9.5, 'semi'), M + 62, c.y + 12, 9.5, 'semi', C.ink));
+      c.field(`${id}.cause.title`, `${it.sc.code} · Root cause`, it.sc.rootCause.title, (s) => c.t(fit(`${s}${conf}`, W - 62 - 96, 8, 'sans'), M + 62, c.y + 22, 8, 'sans', C.ink2));
       c.t(`SEK ${sekText(it.sc.impact.exposure)}`, R, c.y + 12, 9.5, 'semi', col, { align: 'right' });
       c.t(where, R, c.y + 22, 8, 'sans', C.ink3, { align: 'right' });
     }
@@ -544,16 +656,18 @@ function incident(c: Composer, d: ReportData, it: ReportIncident) {
   c.label(`Incident ${sc.code}`, M, c.y + 6, tone);
   c.label(it.open ? 'Open' : 'Closed', R, c.y + 6, tone, true);
   c.y += 14;
-  c.y += c.para(sc.title, M, c.y, W, 17, 21, 'bold', C.ink) + 8;
+  const id = `inc.${sc.id}`;
+  c.y += c.field(`${id}.title`, `${sc.code} · Title`, sc.title, (s) => c.para(s, M, c.y, W, 17, 21, 'bold', C.ink), W) + 8;
   const origin = STATION_BY_ID[sc.origin];
   const status = it.open ? 'Waiting for a person to approve the actions.' : `Closed ${hm(it.closedAt!)}, after the actions were approved.`;
-  c.y += c.para(`Opened ${hm(it.openedAt)} at ${origin.name}, Hall ${sc.hall} ${HALL_BY_ID[sc.hall].name}. ${status}`, M, c.y, W, 9, 12.5, 'sans', C.ink2) + 16;
+  c.y += c.field(`${id}.status`, `${sc.code} · Opened and status`, `Opened ${hm(it.openedAt)} at ${origin.name}, Hall ${sc.hall} ${HALL_BY_ID[sc.hall].name}. ${status}`, (s) => c.para(s, M, c.y, W, 9, 12.5, 'sans', C.ink2), W) + 16;
 
   // root cause
   c.section(`Root cause · ${Math.round(sc.rootCause.confidence * 100)} % confidence`);
   c.y += 9;
-  c.y += c.para(sc.rootCause.title, M, c.y, W, 11.5, 15, 'semi', C.ink) + 5;
-  c.y += c.para(sc.rootCause.summary, M, c.y, W, 9.5, 13.5, 'sans', C.ink) + 14;
+  c.y += c.field(`${id}.cause.title`, `${sc.code} · Root cause`, sc.rootCause.title, (s) => c.para(s, M, c.y, W, 11.5, 15, 'semi', C.ink), W) + 5;
+  c.y += c.field(`${id}.cause.summary`, `${sc.code} · Root cause, in full`, sc.rootCause.summary, (s) => c.para(s, M, c.y, W, 9.5, 13.5, 'sans', C.ink), W) + 14;
+  if (c.remark(`remark.${id}`, `Remark on ${sc.code}`, 14)) c.y += 14;
 
   // what is at stake
   const figs = [
@@ -578,14 +692,14 @@ function incident(c: Composer, d: ReportData, it: ReportIncident) {
     c.section('How it travels', 'units are the suspect units sitting at that stop');
     let xs = heads(c, cols);
     sc.steps.forEach((step, i) => {
-      const what = wrap(step.what, cols[2].w - 10, 8.5, 'sans');
+      const what = wrap(c.say(`${id}.step.${i}.what`, step.what), cols[2].w - 10, 8.5, 'sans');
       const h = Math.max(1, what.length) * 11.5 + 8;
       if (c.need(h + 2)) xs = heads(c, cols);
       const y = c.y + 11.5;
       const state = it.states[i];
       c.stop(i + 1, xs[0] + 5, c.y + 8.6, state, 10);
-      c.t(fit(step.title, cols[1].w - 8, 8.5, 'semi'), xs[1], y, 8.5, 'semi', state === 'pending' ? C.ink2 : C.ink);
-      what.forEach((l, k) => c.t(l, xs[2], y + k * 11.5, 8.5, 'sans', C.ink));
+      c.field(`${id}.step.${i}.title`, `${sc.code} · Stop ${i + 1}`, step.title, (s) => c.t(fit(s, cols[1].w - 8, 8.5, 'semi'), xs[1], y, 8.5, 'semi', state === 'pending' ? C.ink2 : C.ink), cols[1].w - 8);
+      c.field(`${id}.step.${i}.what`, `${sc.code} · Stop ${i + 1}, what the flaw does`, step.what, () => what.forEach((l, k) => c.t(l, xs[2], y + k * 11.5, 8.5, 'sans', C.ink)), cols[2].w - 10);
       c.t(clean(step.lag), xs[3], y, 8, 'mono', C.ink2);
       c.t(step.cause ? 'Cause' : STEP_LABEL[state], xs[4], y, 8, isHit(state) || state === 'exposed' || state === 'cleared' ? 'semi' : 'sans', STATE_COLOR[state]);
       c.t(step.units ? num(step.units) : '–', xs[5] + cols[5].w - 4, y, 8, 'mono', step.units ? C.ink : C.ink3, { align: 'right' });
@@ -599,7 +713,7 @@ function incident(c: Composer, d: ReportData, it: ReportIncident) {
   {
     const rows = sc.ladder;
     const cols: Col[] = [{ h: 'Stopped at', w: 100 }, { h: 'By', w: W - 100 - 58 - 44 - 58 - 70 }, { h: 'SEK per unit', w: 58, right: true }, { h: 'Units', w: 44, right: true }, { h: 'SEK in all', w: 58, right: true }, { h: '', w: 70 }];
-    const acts = rows.map((r) => wrap(r.action, cols[1].w - 8, 8.5, 'sans'));
+    const acts = rows.map((r, i) => wrap(c.say(`${id}.price.${i}.action`, r.action), cols[1].w - 8, 8.5, 'sans'));
     c.need(30 + acts.reduce((a, l) => a + l.length * 11 + 6, 0) + 34);
     c.section(`The same flaw, ${rows.length} prices`, 'what it costs to stop it, depending on how far it gets');
     const xs = heads(c, cols);
@@ -608,8 +722,8 @@ function incident(c: Composer, d: ReportData, it: ReportIncident) {
       const worst = i === rows.length - 1;
       const h = acts[i].length * 11 + 6;
       const y = c.y + 11;
-      c.t(fit(r.stage, cols[0].w - 6, 8.5, 'semi'), xs[0], y, 8.5, 'semi', C.ink);
-      acts[i].forEach((l, k) => c.t(l, xs[1], y + k * 11, 8.5, 'sans', C.ink2));
+      c.field(`${id}.price.${i}.stage`, `${sc.code} · Price ${i + 1}, where it is stopped`, r.stage, (s) => c.t(fit(s, cols[0].w - 6, 8.5, 'semi'), xs[0], y, 8.5, 'semi', C.ink), cols[0].w - 6);
+      c.field(`${id}.price.${i}.action`, `${sc.code} · Price ${i + 1}, how`, r.action, () => acts[i].forEach((l, k) => c.t(l, xs[1], y + k * 11, 8.5, 'sans', C.ink2)), cols[1].w - 8);
       c.t(num(r.per), xs[2] + cols[2].w - 4, y, 8, 'monob', worst ? C.red : C.ink, { align: 'right' });
       c.t(num(r.units), xs[3] + cols[3].w - 4, y, 8, 'mono', C.ink2, { align: 'right' });
       c.t(sekText(r.per * r.units), xs[4] + cols[4].w - 4, y, 8, 'mono', C.ink2, { align: 'right' });
@@ -629,7 +743,7 @@ function incident(c: Composer, d: ReportData, it: ReportIncident) {
     const lw = 214;
     const ex = M + lw + 22;
     const ew = R - ex;
-    const ev = sc.evidence.map((e) => ({ e, lines: wrap(e.text, ew, 8.5, 'sans') }));
+    const ev = sc.evidence.map((e, i) => ({ e, i, lines: wrap(c.say(`${id}.evidence.${i}`, e.text), ew, 8.5, 'sans') }));
     const lh = sc.suspects.length * 31;
     const rh = ev.reduce((a, x) => a + x.lines.length * 11.5 + 24, 0);
     c.need(18 + Math.max(lh, rh));
@@ -641,18 +755,19 @@ function incident(c: Composer, d: ReportData, it: ReportIncident) {
     c.line(ex, y0 + 11, R, y0 + 11, C.ink, 0.6);
     let y = y0 + 11;
     sc.suspects.forEach((s, i) => {
-      c.t(fit(s.label, lw - 34, 8.5, i ? 'sans' : 'semi'), M, y + 11.5, 8.5, i ? 'sans' : 'semi', C.ink);
+      c.field(`${id}.suspect.${i}.label`, `${sc.code} · Suspect ${i + 1}`, s.label, (t) => c.t(fit(t, lw - 34, 8.5, i ? 'sans' : 'semi'), M, y + 11.5, 8.5, i ? 'sans' : 'semi', C.ink), lw - 34);
       c.t(`${Math.round(s.p * 100)} %`, M + lw, y + 11.5, 8, 'monob', i ? C.ink2 : C.red, { align: 'right' });
-      c.t(fit(s.detail, lw, 7.5, 'sans'), M, y + 21.5, 7.5, 'sans', C.ink3);
+      c.field(`${id}.suspect.${i}.detail`, `${sc.code} · Suspect ${i + 1}, detail`, s.detail, (t) => c.t(fit(t, lw, 7.5, 'sans'), M, y + 21.5, 7.5, 'sans', C.ink3), lw);
       c.rect(M, y + 26, lw, 2.5, C.wash);
       c.rect(M, y + 26, Math.max(1.5, s.p * lw), 2.5, i ? C.ink3 : C.red);
       y += 31;
     });
     y = y0 + 11;
-    for (const { e, lines } of ev) {
+    for (const { e, i, lines } of ev) {
+      const ly = y;
       c.t(fit(e.source, ew - 50, 7, 'mono'), ex, y + 10.5, 7, 'mono', C.ink3);
       if (e.stat) c.t(clean(e.stat), R, y + 10.5, 8, 'monob', C.red, { align: 'right' });
-      lines.forEach((l, k) => c.t(l, ex, y + 21.5 + k * 11.5, 8.5, 'sans', C.ink));
+      c.field(`${id}.evidence.${i}`, `${sc.code} · Evidence ${i + 1}`, e.text, () => lines.forEach((l, k) => c.t(l, ex, ly + 21.5 + k * 11.5, 8.5, 'sans', C.ink)), ew);
       y += lines.length * 11.5 + 24;
       c.line(ex, y - 5, R, y - 5, C.rule2, 0.5);
     }
@@ -663,14 +778,14 @@ function incident(c: Composer, d: ReportData, it: ReportIncident) {
   {
     c.need(30 + sc.actions.length * 22 + 62);
     c.section('Recommended actions', 'nothing is sent until a person approves it');
-    sc.actions.forEach((a) => {
+    sc.actions.forEach((a, i) => {
       const y = c.y + 14;
       c.rect(M + 0.4, c.y + 7, 7.5, 7.5, it.inc.approved ? C.ink : C.white, C.ink, 0.7);
       if (it.inc.approved) c.poly([M + 2, c.y + 10.9, M + 3.7, c.y + 12.6, M + 6.4, c.y + 8.9], undefined, C.white, 0.9);
-      const label = fit(a.label, W - 16 - 96, 8.5, 'semi');
-      c.t(label, M + 14, y, 8.5, 'semi', C.ink);
-      c.t(fit(a.detail, W - 16 - 100 - width(label, 8.5, 'semi') - 10, 8, 'sans'), M + 14 + width(label, 8.5, 'semi') + 8, y, 8, 'sans', C.ink3);
-      c.t(fit(a.owner, 92, 8, 'sans'), R, y, 8, 'sans', C.ink2, { align: 'right' });
+      const label = fit(c.say(`${id}.action.${i}.label`, a.label), W - 16 - 96, 8.5, 'semi');
+      c.field(`${id}.action.${i}.label`, `${sc.code} · Action ${i + 1}`, a.label, () => c.t(label, M + 14, y, 8.5, 'semi', C.ink));
+      c.field(`${id}.action.${i}.detail`, `${sc.code} · Action ${i + 1}, detail`, a.detail, (s) => c.t(fit(s, W - 16 - 100 - width(label, 8.5, 'semi') - 10, 8, 'sans'), M + 14 + width(label, 8.5, 'semi') + 8, y, 8, 'sans', C.ink3));
+      c.field(`${id}.action.${i}.owner`, `${sc.code} · Action ${i + 1}, owner`, a.owner, (s) => c.t(fit(s, 92, 8, 'sans'), R, y, 8, 'sans', C.ink2, { align: 'right' }));
       c.line(M, c.y + 22, R, c.y + 22, C.rule2, 0.5);
       c.y += 22;
     });
@@ -732,7 +847,7 @@ function appendix(c: Composer, d: ReportData) {
         c.t(m.conf != null ? m.baseline.toFixed(2) : '–', xs[3] + cols[3].w - 4, y, 8, 'mono', C.ink3, { align: 'right' });
         c.t(`${(m.health * 100).toFixed(0)} %`, xs[4] + cols[4].w - 4, y, 8, 'mono', m.normalHealth - m.health > 0.05 ? C.red : C.ink, { align: 'right' });
         c.t(m.state, xs[5] + 12, y, 8, m.tone === 'bad' ? 'semi' : 'sans', C.red);
-        c.t(fit(m.note, cols[6].w, 8, 'sans'), xs[6], y, 8, 'sans', C.ink2);
+        c.field(`machine.${m.id}.note`, `${m.name} · Note`, m.note, (s) => c.t(fit(s, cols[6].w, 8, 'sans'), xs[6], y, 8, 'sans', C.ink2), cols[6].w);
         c.line(M, c.y + 15, R, c.y + 15, C.rule2, 0.5);
         c.y += 15;
       }
@@ -784,39 +899,45 @@ function appendix(c: Composer, d: ReportData) {
       'Money at risk is the suspect units at each stop of a flaw, priced at what a part is worth there, plus a service visit for each unit already shipped. Money saved is what flaws caught where they started would have cost at the end of the line, plus incidents stopped by an approved fix.',
       `This report was produced by the Inspektor prototype. ${d.org.company} is a fictional company, and every figure comes from a simulated plant.`,
     ];
-    for (const n of notes) {
-      const lines = wrap(n, W, 8.5, 'sans');
-      c.need(lines.length * 12 + 6);
-      c.y += c.para(n, M, c.y, W, 8.5, 12, 'sans', C.ink2) + 7;
-    }
+    notes.forEach((n, i) => {
+      c.need(wrap(c.say(`note.${i}`, n), W, 8.5, 'sans').length * 12 + 6);
+      c.y += c.field(`note.${i}`, `Closing note ${i + 1}`, n, (s) => c.para(s, M, c.y, W, 8.5, 12, 'sans', C.ink2), W) + 7;
+    });
   }
 }
 
 // ---------------------------------------------------------------------------
 
-function build(d: ReportData, pageOf: (id: string) => string) {
-  const c = new Composer();
-  const sections: ReportDoc['sections'] = [];
-  const mark = (title: string, fn: () => void) => {
+function build(d: ReportData, ed: Edits, pageOf: (id: string) => string) {
+  const c = new Composer(ed);
+  const sections: ReportSection[] = [];
+  const mark = (id: string, title: string, optional: boolean, fn: () => void) => {
+    if (optional && ed.hidden[id]) {
+      sections.push({ id, title, page: 0, pages: 0, optional, off: true });
+      return;
+    }
     const first = c.pages.length + 1;
     fn();
-    sections.push({ title, page: first, pages: c.pages.length - first + 1 });
+    sections.push({ id, title, page: first, pages: c.pages.length - first + 1, optional, off: false });
   };
-  mark('Shift summary', () => summary(c, d, pageOf));
-  for (const it of d.incidents) mark(`${it.sc.code} ${it.sc.short}`, () => incident(c, d, it));
-  mark('Machines, events and sources', () => appendix(c, d));
-  c.footers(d);
-  return { pages: c.pages, sections };
+  mark('summary', 'Shift summary', false, () => summary(c, d, pageOf));
+  for (const it of d.incidents) mark(`inc.${it.sc.id}`, `${it.sc.code} ${it.sc.short}`, true, () => incident(c, d, it));
+  mark('appendix', 'Machines, events and sources', true, () => appendix(c, d));
+  const edited = new Set(c.fields.filter((f) => f.edited).map((f) => f.key)).size;
+  c.footers(d, edited);
+  return { pages: c.pages, sections, fields: c.fields, edited };
 }
 
-/** Lay the whole report out. Run only once the fonts have loaded, since line breaks depend on them. */
-export function compose(d: ReportData): ReportDoc {
+/**
+ * Lay the whole report out, with whatever a person has changed in it. Run only once the fonts
+ * have loaded, since line breaks depend on them.
+ */
+export function compose(d: ReportData, ed: Edits = UNEDITED): ReportDoc {
   // page 1 points at the incident pages, so lay it out once to learn where they fall, then again
-  const draft = build(d, () => 'page 0');
-  const where = new Map(d.incidents.map((it, i) => [it.sc.id, draft.sections[i + 1].page]));
-  const out = build(d, (id) => `page ${where.get(id)}`);
+  const draft = build(d, ed, () => 'page 0');
+  const where = new Map(draft.sections.map((s) => [s.id, s.page]));
+  const out = build(d, ed, (id) => (where.get(`inc.${id}`) ? `page ${where.get(`inc.${id}`)}` : ''));
   const t = new Date(d.at);
   const stamp = `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())}-${p2(t.getHours())}${p2(t.getMinutes())}`;
   return { ...out, file: `inspektor-quality-report-${stamp}.pdf`, title: `Shift quality report ${d.no}` };
 }
-

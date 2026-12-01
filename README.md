@@ -361,6 +361,8 @@ An alert says something is wrong. The detective says why, using data the plant a
 
 **Report** puts the shift on paper. The page takes one reading of the plant and lays it out as A4 pages: the shift at a glance, then each incident with its route, its cost, its evidence and the actions waiting for a signature, then the machines to watch, the event log and where the numbers come from. **Download PDF** writes those same pages to a file. The PDF is built in the browser, with the fonts embedded and the text searchable, so nothing is sent anywhere to make it.
 
+**Edit** lets a person write on the report before it goes out. The passages that can be rewritten are shaded on the page; click one and type, and the pages are laid out again as you go. A remark can be added to the summary and to each incident, and an incident page or the last section can be left out. Only words can be changed: figures, readings and the chart stay as measured, and the foot of each page says how many passages were written by hand. The changes are in the PDF, and are gone after a reload.
+
 <p align="center">
 <img src="docs/shots/report.jpg" width="100%" alt="Report page: the shift quality report shown as paper pages, with a contents list and a Download PDF button" />
 </p>
@@ -535,7 +537,7 @@ URL flags: `?demo` starts the demo; `?auto=0` opens with no scenario running; `?
 | [`src/sim/ripple.ts`](src/sim/ripple.ts) | Step states, routes along the conveyors, reach figures, money at risk, the ranking of open faults |
 | [`src/sim/tape.ts`](src/sim/tape.ts) | The 20 minutes of history the Ripple page draws from: drift per machine, per hall and for the plant |
 | [`src/sim/money.ts`](src/sim/money.ts) | How SEK figures are written |
-| [`src/report/`](src/report) | The PDF report: what it says ([`data.ts`](src/report/data.ts)), how the pages are laid out ([`layout.ts`](src/report/layout.ts)), and the writer that turns them into a file ([`pdf.ts`](src/report/pdf.ts)) |
+| [`src/report/`](src/report) | The PDF report: what it says ([`data.ts`](src/report/data.ts)), how the pages are laid out ([`layout.ts`](src/report/layout.ts)), what a person has changed in it ([`edits.ts`](src/report/edits.ts)), and the writer that turns the pages into a file ([`pdf.ts`](src/report/pdf.ts)) |
 | [`src/map/`](src/map) | The plant drawing, the camera and its four altitudes, each machine's card and the cameras playing in place on them |
 | [`src/video/CameraFeed.tsx`](src/video/CameraFeed.tsx) | Line camera: the clip kept in step with the line, the window on the tracked part, the overlay computed from its pixels |
 | [`src/video/MethodViews.tsx`](src/video/MethodViews.tsx) | The instruments of the methods that are not cameras: run chart, spectrogram, sampled belt, unchecked belt |

@@ -970,9 +970,10 @@ rect.mv-smp.bad, .mv-smp.bad rect { fill: var(--red); }
 .rep-dl { gap: 7px; }
 .rep-err { margin-top: 12px; padding: 7px 11px; border: 1px solid var(--red); border-left-width: 3px; font-size: 12.5px; }
 .rep-body { display: grid; grid-template-columns: minmax(0, 1fr) 312px; gap: 32px; padding-top: 18px; align-items: start; }
-.rep-sheets { display: flex; flex-direction: column; align-items: center; gap: 22px; min-width: 0; }
+.rep-sheets { display: flex; flex-direction: column; align-items: center; gap: var(--gap); min-width: 0; }
 .sheet { display: block; width: 100%; max-width: 880px; height: auto; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.14), 0 14px 34px rgba(0, 0, 0, 0.26); scroll-margin-top: 14px; }
-.sheet text { font-kerning: none; font-variant-ligatures: none; font-variant-numeric: normal; font-stretch: 100%; }
+/* text is drawn as the layout measured it: no kerning or ligatures, and glyphs at their true widths rather than snapped to the pixel */
+.sheet text { font-kerning: none; font-variant-ligatures: none; font-variant-numeric: normal; font-stretch: 100%; text-rendering: geometricPrecision; }
 .rep-wait { aspect-ratio: 595.28 / 841.89; display: grid; place-items: center; color: #7c8488; font-size: 13px; }
 .rep-side { position: sticky; top: 0; min-width: 0; }
 .rep-toc li { border-top: 1px solid var(--rule-2); }
@@ -987,6 +988,40 @@ rect.mv-smp.bad, .mv-smp.bad rect { fill: var(--red); }
 .rep-file dt { color: var(--ink-2); }
 .rep-file dd { overflow-wrap: anywhere; }
 .rep-file dd.mono { font-size: 11px; }
+
+/* Writing on the report. One layer lies over all the pages; everything on it is placed in the
+   pages' own points: --pg is the page, --x --y --w --h the box on it. A page is --sw wide and --ph
+   high, so a point is --u. Paper is white in both themes, so the marks on it keep one blue. */
+.rep-sheets { position: relative; container-type: inline-size; --gap: 22px; --sw: min(100cqw, 880px); --u: calc(var(--sw) / 595.28); --ox: calc((100cqw - var(--sw)) / 2); --ph: calc(var(--sw) * 1.41428); --pen: #1d5fd6; }
+.ed-hit, .ed-slot, .ed-card { position: absolute; left: calc(var(--ox) + var(--x) * var(--u)); top: calc(var(--pg) * (var(--ph) + var(--gap)) + var(--y) * var(--u)); }
+/* a passage that can be written over: shaded like a field in a form */
+.ed-hit { box-sizing: content-box; width: calc(var(--w) * var(--u)); height: calc(var(--h) * var(--u)); margin: -2px -3px; padding: 2px 3px; background: rgba(29, 95, 214, 0.075); cursor: text; transition: background 0.12s; }
+.ed-hit:hover, .ed-hit.on { background: rgba(29, 95, 214, 0.15); outline: 1px solid var(--pen); }
+.ed-hit.was { box-shadow: -2px 0 0 var(--pen); }
+/* where a remark can be added */
+.ed-slot { width: calc(var(--w) * var(--u)); height: 18px; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 10.5px; font-weight: 600; color: var(--pen); background: rgba(255, 255, 255, 0.92); border: 1px dashed rgba(29, 95, 214, 0.6); }
+.ed-slot:hover { background: var(--pen); color: #fff; border-style: solid; }
+/* the card a passage is written in, hung under it */
+.ed-card { --cw: min(460px, calc(var(--sw) - 16px)); z-index: 6; width: var(--cw); left: clamp(calc(var(--ox) + 8px), calc(var(--ox) + var(--x) * var(--u) - 3px), calc(var(--ox) + var(--sw) - var(--cw) - 8px)); margin-top: 8px; padding: 10px 12px 11px; background: var(--paper); color: var(--ink); border: 1px solid var(--ink); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34); scroll-margin: 90px 0; }
+.ed-card header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 7px; }
+.ed-card header b { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.ed-card textarea { display: block; width: 100%; min-height: 34px; max-height: 260px; resize: none; padding: 7px 9px; font: inherit; font-size: 13px; line-height: 1.5; color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); outline: none; }
+.ed-card textarea:focus { border-color: var(--ink); }
+.ed-stale { margin-top: 7px; padding-left: 8px; border-left: 2px solid var(--amber, #985a00); font-size: 11.5px; line-height: 1.45; color: var(--ink-2); }
+.ed-card footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 9px; font-size: 10.5px; color: var(--ink-3); }
+/* the rail: what has been changed, and which sections are in */
+.rep-hint { font-size: 12.5px; line-height: 1.5; color: var(--ink-2); margin-top: 6px; }
+.rep-edits { margin-top: 8px; }
+.rep-edits li { display: flex; align-items: baseline; gap: 10px; padding: 6px 0; border-top: 1px solid var(--rule-2); }
+.rep-edits li:first-child { border-top: 0; }
+.rep-edits li > button:first-child { flex: 1; min-width: 0; text-align: left; font-size: 12.5px; font-weight: 550; }
+.rep-edits li > button:first-child:hover span { text-decoration: underline; }
+.rep-edits small { display: block; font-size: 11px; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rep-edits i { font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--amber, #985a00); margin-left: 6px; }
+.rep-toc li { display: flex; align-items: center; gap: 9px; }
+.rep-toc li input { accent-color: var(--ink); margin: 0; flex: none; }
+.rep-toc li.off button { color: var(--ink-3); cursor: default; }
+.rep-toc li.off button span { text-decoration: line-through; }
 
 /* architecture */
 .arch-page .pg-reach { width: auto; }
@@ -1433,7 +1468,7 @@ rect.mv-smp.bad, .mv-smp.bad rect { fill: var(--red); }
 
   .rep-body { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .rep-side { position: static; }
-  .rep-sheets { gap: 12px; }
+  .rep-sheets { --gap: 12px; }
   .rep-asof { flex-basis: 100%; }
   .rep-dl { flex: 1; }
 
