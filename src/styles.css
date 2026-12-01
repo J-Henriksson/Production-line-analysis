@@ -1220,10 +1220,10 @@ rect.mv-smp.bad, .mv-smp.bad rect { fill: var(--red); }
 .pl-t .pl-hall th { padding-top: 14px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); border-bottom: 1px solid var(--rule); }
 .pl-t tr.off td { color: var(--ink-3); }
 .pl-t td.neg { color: var(--red); }
-.pl-rate { display: inline-flex; align-items: center; gap: 3px; }
-.pl-rate input { width: 64px; }
-.pl-rate small { font-size: 10px; color: var(--ink-3); }
-.pl-rate.own input { border-color: var(--ink); font-weight: 600; }
+/* a station's defect rate: a reading like the figures beside it, heavier when it is the one measured in Databricks */
+.pl-rate { display: inline-flex; align-items: baseline; gap: 3px; cursor: default; }
+.pl-rate small { font-family: var(--sans, inherit); font-size: 10px; color: var(--ink-3); }
+.pl-rate.own { font-weight: 600; }
 .pl-why { font: inherit; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .pl-sum td { background: var(--paper); white-space: normal; padding: 10px 14px 12px; }
 .pl-sum ol { display: flex; flex-direction: column; gap: 3px; font-size: 12px; line-height: 1.45; }

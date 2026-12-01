@@ -33,10 +33,20 @@ function load(): Saved {
       const tierLimit = p.tier === 'critical' ? 0.9 : p.tier === 'low' ? 0.7 : null;
       plan[st.id] = { method: p.method, threshold: tierLimit != null && p.threshold === tierLimit ? DEFAULT_THRESHOLD : p.threshold };
     }
+    // A defect rate is read off the line or measured, never set. Plans saved while rates could be
+    // typed in lose those: only rates loaded from Databricks are kept.
+    const measured = s.assumptions?.ratesFrom?.source === 'databricks';
     return {
       plan,
       offset: typeof s.offset === 'number' ? s.offset : 0,
-      assumptions: { ...DEFAULT_ASSUMPTIONS, ...(s.assumptions ?? {}), costs: { ...DEFAULT_ASSUMPTIONS.costs, ...(s.assumptions?.costs ?? {}) } },
+      assumptions: {
+        ...DEFAULT_ASSUMPTIONS,
+        ...(s.assumptions ?? {}),
+        costs: { ...DEFAULT_ASSUMPTIONS.costs, ...(s.assumptions?.costs ?? {}) },
+        flawsPerMillion: DEFAULT_ASSUMPTIONS.flawsPerMillion,
+        rates: measured ? s.assumptions?.rates ?? {} : {},
+        ratesFrom: measured ? s.assumptions!.ratesFrom! : null,
+      },
       origin: s.origin ?? 'edited',
     };
   } catch {
@@ -50,10 +60,8 @@ interface PolicyState extends Saved {
   setOffset: (v: number) => void;
   setAssumptions: (patch: Partial<Assumptions>) => void;
   setCost: (m: Method, v: number) => void;
-  /** One station's defect rate, flaws per million; null goes back to the default. */
-  setRate: (id: string, ppm: number | null) => void;
-  /** Rates for many stations at once, such as those measured in Databricks. */
-  setRates: (rates: Record<string, number>, source: 'databricks' | 'edited') => void;
+  /** The stations' defect rates as measured in Databricks. They stand in for the ones read off the line until cleared. */
+  setRates: (rates: Record<string, number>) => void;
   clearRates: () => void;
   /** Re-plans with these assumptions: the saved ones unless the page hands in its live reading of the line. */
   applySuggested: (a?: Assumptions) => void;
@@ -80,15 +88,8 @@ export const usePolicy = create<PolicyState>((set, get) => {
     setOffset: (offset) => commit({ offset }),
     setAssumptions: (patch) => commit({ assumptions: { ...get().assumptions, ...patch } }),
     setCost: (m, v) => commit({ assumptions: { ...get().assumptions, costs: { ...get().assumptions.costs, [m]: v } } }),
-    setRate: (id, ppm) => {
-      const rates = { ...get().assumptions.rates };
-      if (ppm == null) delete rates[id];
-      else rates[id] = ppm;
-      const prev = get().assumptions.ratesFrom;
-      commit({ assumptions: { ...get().assumptions, rates, ratesFrom: { source: prev?.source === 'databricks' ? 'databricks' : 'edited', at: new Date().toISOString(), stations: Object.keys(rates).length } } });
-    },
-    setRates: (rates, source) =>
-      commit({ assumptions: { ...get().assumptions, rates: { ...get().assumptions.rates, ...rates }, ratesFrom: { source, at: new Date().toISOString(), stations: Object.keys(rates).length } } }),
+    setRates: (rates) =>
+      commit({ assumptions: { ...get().assumptions, rates, ratesFrom: { source: 'databricks', at: new Date().toISOString(), stations: Object.keys(rates).length } } }),
     clearRates: () => commit({ assumptions: { ...get().assumptions, rates: {}, ratesFrom: null } }),
     applySuggested: (a) => commit({ plan: suggestedPlan(a ?? get().assumptions, get().plan), origin: 'suggested' }),
     resetDefault: () => commit({ plan: defaultPlan(), offset: 0, assumptions: DEFAULT_ASSUMPTIONS, origin: 'default' }),

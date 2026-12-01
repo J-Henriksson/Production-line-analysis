@@ -6,6 +6,7 @@
 //
 // Each station's defect rate and inspection cost are worked out from the line as it runs
 // (sim/planLive.ts), so the yearly figures in the table are that station's own and move with it.
+// A defect rate is a reading, not a setting: the table shows it and nobody can type one.
 
 import { Fragment, useState } from 'react';
 import { HALLS, STATION_BY_ID, stationsOf, type StationDef } from '../data/plant';
@@ -97,7 +98,7 @@ export function Policy() {
               <th className="num">Part value</th>
               <th>Method</th>
               <th className="num">Alert below</th>
-              <th className="num" title="Share of parts with a flaw at this station, worked out from what its inspection flags on the line">Defect rate</th>
+              <th className="num" title="Share of parts with a flaw at this station. A reading, not a setting: worked out from what the station's own inspection flags on the line, or measured in Databricks">Defect rate</th>
               <th className="num" title="Parts a year × the defect rate">Bad parts /yr</th>
               <th className="num" title="The method's price, with its per-part share following the parts this station handles">Cost /yr</th>
               <th className="num" title="Click a figure to see how it is worked out">Avoids /yr</th>
@@ -108,7 +109,7 @@ export function Policy() {
             <tbody key={h.id}>
               <tr className="pl-hall"><th colSpan={9}>Hall {h.id} · {h.name}</th></tr>
               {stationsOf(h.id).filter((d) => !d.machineOnly).map((d) => (
-                <Row key={d.id} def={d} a={live} own={s.assumptions.rates?.[d.id] != null ? s.assumptions.ratesFrom?.source ?? 'edited' : null} />
+                <Row key={d.id} def={d} a={live} measured={s.assumptions.rates?.[d.id] != null} />
               ))}
             </tbody>
           ))}
@@ -121,14 +122,14 @@ export function Policy() {
   );
 }
 
-/** `a`: the assumptions as the line stands. `own`: where this station's rate comes from when it is not read off the line. */
-function Row({ def, a, own }: { def: StationDef; a: PlanAssumptions; own: 'databricks' | 'edited' | null }) {
+/** `a`: the assumptions as the line stands. `measured`: this station's rate is the one measured in Databricks, not the one read off the line. */
+function Row({ def, a, measured }: { def: StationDef; a: PlanAssumptions; measured: boolean }) {
   const p = usePolicy((s) => s.plan[def.id]);
-  const { setMethod, setStation, setRate } = usePolicy.getState();
+  const { setMethod, setStation } = usePolicy.getState();
   const [open, setOpen] = useState(false);
   const g = suggest(def, a);
   const b = breakdown(def, p.method, a);
-  const source = own === 'databricks' ? 'measured in Databricks' : own ? 'typed in' : 'worked out from the line, live';
+  const source = measured ? 'measured in Databricks' : 'worked out from the line, live';
   const same = g.method === p.method;
   return (
     <Fragment>
@@ -151,12 +152,9 @@ function Row({ def, a, own }: { def: StationDef; a: PlanAssumptions; own: 'datab
             onChange={(e) => setStation(def.id, { threshold: Math.max(0.5, Math.min(0.99, Number(e.target.value))) })}
           />
         </td>
-        <td className="num">
-          <span className={`pl-rate ${own ? 'own' : ''}`} title={source[0].toUpperCase() + source.slice(1)}>
-            <input
-              type="number" min={0} max={100} step={0.01} value={own ? +(rateOf(def, a) / 1e4).toFixed(3) : (rateOf(def, a) / 1e4).toFixed(3)}
-              onChange={(e) => setRate(def.id, e.target.value === '' ? null : Math.max(0, Number(e.target.value)) * 1e4)}
-            />
+        <td className="num mono">
+          <span className={`pl-rate ${measured ? 'own' : ''}`} title={`${source[0].toUpperCase()}${source.slice(1)}. A reading, not a setting.`}>
+            {(rateOf(def, a) / 1e4).toFixed(3)}
             <small>%</small>
           </span>
         </td>
@@ -210,7 +208,7 @@ function DbxRates() {
       }
       const n = Object.keys(rates).length;
       if (!n) throw new Error('the query returned no station the plant knows');
-      setRates(rates, 'databricks');
+      setRates(rates);
       setSt({ busy: false, msg: `${n} stations updated in ${(r.ms / 1000).toFixed(1)} s. Press Suggest a plan to re-plan with them.` });
     } catch (err) {
       setSt({ busy: false, bad: true, msg: `Could not read rates from Databricks: ${(err as Error).message}` });
@@ -221,10 +219,8 @@ function DbxRates() {
       <div>
         <b>Defect rates</b>{' '}
         {from
-          ? from.source === 'databricks'
-            ? <>measured in Databricks for {from.stations} stations (last 30 days, <code>silver.station_quality_1m</code>); the rest are worked out from the line.</>
-            : <>typed in for {from.stations} stations; the rest are worked out from the line.</>
-          : <>are worked out from the line as it runs: each station's follows what its own inspection flags, around a plant-wide {(usePolicy.getState().assumptions.flawsPerMillion / 1e4).toFixed(3)} %. Load the rates measured in Databricks, or type a station's own.</>}
+          ? <>measured in Databricks for {from.stations} stations (last 30 days, <code>silver.station_quality_1m</code>); the rest are worked out from the line.</>
+          : <>are readings, not settings. Each station's is worked out from the line as it runs: it follows what the station's own inspection flags, around the plant's normal {(usePolicy.getState().assumptions.flawsPerMillion / 1e4).toFixed(3)} %. The rates measured in Databricks can be loaded in their place.</>}
         {st.msg && <span className={`pl-dbx-msg ${st.bad ? 'bad' : ''}`}> {st.msg}</span>}
       </div>
       {from && <button className="btn line sm" onClick={clearRates}>Back to the line's rates</button>}
@@ -243,18 +239,17 @@ function Assumptions() {
     <section className="pl-sec pl-assume">
       <header className="sec-h">
         <h3>Assumptions</h3>
-        <span>every yearly figure on this page comes from these; change them to match your plant</span>
+        <span>the yearly figures come from these and from each station's defect rate; change these to match your plant, the rates are read off the line</span>
       </header>
       <div className="pl-ass">
         <label><span>Operating hours per year</span><input type="number" step={100} value={a.hours} onChange={(e) => setAssumptions({ hours: num(e.target.value) })} /></label>
-        <label><span>Plant-wide defect rate, % of parts</span><input type="number" step={0.01} value={+(a.flawsPerMillion / 1e4).toFixed(3)} onChange={(e) => setAssumptions({ flawsPerMillion: num(e.target.value) * 1e4 })} /></label>
         <label><span>Long-run cost of one bad part that reaches a customer (SEK)</span><input type="number" step={100} value={a.fieldCost} onChange={(e) => setAssumptions({ fieldCost: num(e.target.value) })} /></label>
         {METHODS.filter((m) => m.id !== 'none').map((m) => (
           <label key={m.id}><span>{m.label}, SEK a year at a typical station</span><input type="number" step={1000} value={a.costs[m.id]} onChange={(e) => setCost(m.id, num(e.target.value))} /></label>
         ))}
       </div>
       <p className="pl-foot">
-        A station's yearly saving is: parts a year × its defect rate = bad parts; × the share its method picks up = parts caught; × what each catch saves. A catch here costs half the part's value. Missed, it is caught at the next inspection gate at a higher part value, or 1 time in 10 it reaches a customer at the long-run cost above (warranty, a service visit or a rebuilt pump; a seal-kit swap alone is about SEK 1,800). Click any yearly figure in the table to see its sum. A station's defect rate is its share of the plant-wide rate, worked out every couple of seconds from what its own inspection flags on the line: its normal running, weighed with the last two minutes. A method's price is for a station of typical throughput; the part of it that is compute, or an inspector's time, follows the parts the station is handling. Defect rates can also be measured in Databricks; how much each method picks up is engineering judgement, not measured data.
+        A station's yearly saving is: parts a year × its defect rate = bad parts; × the share its method picks up = parts caught; × what each catch saves. A catch here costs half the part's value. Missed, it is caught at the next inspection gate at a higher part value, or 1 time in 10 it reaches a customer at the long-run cost above (warranty, a service visit or a rebuilt pump; a seal-kit swap alone is about SEK 1,800). Click any yearly figure in the table to see its sum. A station's defect rate cannot be set here. It is the station's share of the plant's normal rate, worked out every couple of seconds from what its own inspection flags on the line: its normal running, weighed with the last two minutes. A method's price is for a station of typical throughput; the part of it that is compute, or an inspector's time, follows the parts the station is handling. Defect rates can also be measured in Databricks; how much each method picks up is engineering judgement, not measured data.
       </p>
     </section>
   );

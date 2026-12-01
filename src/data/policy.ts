@@ -140,13 +140,14 @@ export function withoutStation(sc: Scenario, plan: Plan, id: string, offset = 0)
 
 export interface Assumptions {
   hours: number; // operating hours per year
-  flawsPerMillion: number; // flaws introduced at a station, per million units it handles (the default)
+  /** The plant's normal defect rate, flaws per million parts. Not a setting: each station's own rate is its share of this, read off the line (sim/planLive.ts). */
+  flawsPerMillion: number;
   fieldCost: number; // SEK, long run, for one bad part that reaches a customer: warranty, service, a rebuilt pump
   costs: Record<Method, number>;
-  /** Per-station defect rates, flaws per million, where they are known: typed in, or read from Databricks. */
+  /** Per-station defect rates, flaws per million, as measured in Databricks. Nobody types one: a station without a measured rate has the one read off the line. */
   rates: Record<string, number>;
-  /** Where the per-station rates came from, for the label on the page. */
-  ratesFrom: { source: 'databricks' | 'edited'; at: string; stations: number } | null;
+  /** Set while measured rates are loaded, for the label on the page. */
+  ratesFrom: { source: 'databricks'; at: string; stations: number } | null;
   /** How many parts each station is handling against a typical station (1 = typical), where the line is being read (sim/planLive.ts). */
   load?: Record<string, number>;
 }
@@ -187,7 +188,7 @@ export function valuePerCatch(def: StationDef, a: Assumptions) {
   return Math.max(0, later - here);
 }
 
-/** Flaws per million parts at this station: its own rate (typed in, measured, or read off the line), else the plant-wide one. */
+/** Flaws per million parts at this station: its own rate (measured in Databricks, or read off the line), else the plant's normal one. */
 export const rateOf = (def: StationDef, a: Assumptions) => a.rates?.[def.id] ?? a.flawsPerMillion;
 
 /**

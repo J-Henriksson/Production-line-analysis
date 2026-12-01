@@ -11,8 +11,9 @@
 //                compute or an inspector's time follows the parts the station is really handling:
 //                its rate, less what its machine is losing in availability and performance.
 //
-// A rate that is typed in, or loaded from Databricks, stands as it is. The yearly totals the demo
-// quotes are the plan's model on its default assumptions (data/policy.ts) and do not move with this.
+// Nobody sets a defect rate. The only thing that stands in for the line's reading is a rate
+// measured in Databricks, once those are loaded. The yearly totals the demo quotes are the plan's
+// model on its default assumptions (data/policy.ts) and do not move with this.
 
 import { useEffect, useState } from 'react';
 import { STATIONS } from '../data/plant';
