@@ -107,9 +107,9 @@ const RULES: [RegExp, string][] = [
 ];
 const LANGS: [RegExp, string][] = [
   [/\b(und|nicht|die|der|das|ist|wurde)\b|ß/i, 'German'],
-  [/\b(ja|on|ei|ovat|pumppu)\b|ää|yö/i, 'Finnish'],
+  [/\b(ja|ei|ovat|pumppu|olemme)\b|ää|yö/i, 'Finnish'],
   [/\b(ikke|og)\b.*\b(af|efter|blev|har ligget)\b|\b(af|blev)\b.*\b(ikke|og)\b/i, 'Danish'],
-  [/\b(ikke|og|etter|av)\b|ø|æ/i, 'Norwegian'],
+  [/\b(ikke|og|etter)\b|ø|æ/i, 'Norwegian'],
   [/\b(och|inte|är|vid|efter)\b|å|ä|ö/i, 'Swedish'],
 ];
 

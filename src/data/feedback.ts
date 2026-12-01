@@ -1,10 +1,11 @@
 // Customer feedback, and the step of the line each piece points at.
 //
-// On Databricks every support case and customer mail is read by SQL AI functions as it arrives
+// On Databricks every customer mail is read by SQL AI functions as it arrives
 // (server/pipeline/feedback_read.sql): ai_gen puts the text in English, ai_classify picks the
 // process step it points at from the list below, and ai_gen says in a sentence what the customers
 // pointing at a step report. This file ties that step to a station on the plant model and to what
-// could change there.
+// could change there. Each mail is about one pump; the page query adds that pump's product and
+// ship date from the plant's own records.
 //
 // feedback.snapshot.json is a saved copy of that result, for where the warehouse is out of reach.
 
@@ -43,13 +44,15 @@ export const stationOfStep = (label: string) => {
 
 export interface Feedback {
   id: string;
-  /** Where it came from: the support desk, a customer's mail, or one read while you watch. */
+  /** A customer's mail, one that opened a support case (then `id` is the case's number), or one read while you watch. */
   source: 'support case' | 'mail' | 'new';
   /** When it came in, ms since the epoch. */
   at: number;
   lang: string;
   channel?: string;
   customer?: string;
+  /** The person who wrote it. */
+  sender?: string;
   subject?: string;
   text: string;
   /** The text in English. The same as `text` when it was written in English. */
@@ -60,6 +63,9 @@ export interface Feedback {
   /** SEK the case cost in warranty. */
   cost: number;
   serial?: string;
+  /** What that pump is and when it left the plant (ms since the epoch), from the production and shipping records. */
+  product?: string;
+  shipped?: number;
   /** The shaft-seal lot built into that pump, and who supplied it (from the genealogy tables). */
   lot?: string;
   supplier?: string;
@@ -90,9 +96,9 @@ const str = (v: unknown) => (v == null ? '' : String(v));
 export function fromRows(table: Rows, source: FeedbackSet['source'], ms?: number): FeedbackSet {
   const at = (name: string) => table.cols.indexOf(name);
   const c = {
-    id: at('case_id'), source: at('source'), opened: at('opened_at'), channel: at('channel'), customer: at('customer'), lang: at('language'), subject: at('subject'),
-    text: at('description'), en: at('english'), step: at('process_step'), say: at('customers_say'), cost: at('warranty_cost_sek'), serial: at('serial'),
-    lot: at('seal_lot'), supplier: at('seal_supplier'), readAt: at('read_at'),
+    id: at('case_id'), source: at('source'), opened: at('opened_at'), channel: at('channel'), customer: at('customer'), sender: at('sender'), lang: at('language'),
+    subject: at('subject'), text: at('description'), en: at('english'), step: at('process_step'), say: at('customers_say'), cost: at('warranty_cost_sek'),
+    serial: at('serial'), product: at('product'), shipped: at('shipped_at'), lot: at('seal_lot'), supplier: at('seal_supplier'), readAt: at('read_at'),
   };
   if (c.id < 0 || c.text < 0 || c.step < 0) throw new Error('the query did not return case_id, description and process_step');
   const say: Record<string, string> = {};
@@ -109,6 +115,7 @@ export function fromRows(table: Rows, source: FeedbackSet['source'], ms?: number
       lang: str(row[c.lang]).toUpperCase(),
       channel: str(row[c.channel]) || undefined,
       customer: str(row[c.customer]) || undefined,
+      sender: str(row[c.sender]) || undefined,
       subject: str(row[c.subject]) || undefined,
       text,
       en: str(row[c.en]) || text,
@@ -116,6 +123,8 @@ export function fromRows(table: Rows, source: FeedbackSet['source'], ms?: number
       station: stationOfStep(step),
       cost: Number(row[c.cost]) || 0,
       serial: str(row[c.serial]) || undefined,
+      product: str(row[c.product]) || undefined,
+      shipped: Date.parse(str(row[c.shipped])) || undefined,
       lot: str(row[c.lot]) || undefined,
       supplier: str(row[c.supplier]) || undefined,
     };

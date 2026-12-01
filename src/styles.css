@@ -1246,10 +1246,13 @@ rect.mv-smp.bad, .mv-smp.bad rect { fill: var(--red); }
 .cu-pane { min-height: 0; overflow: auto; padding: 24px 40px 32px; }
 .cu-read, .cu-write { max-width: 700px; }
 .cu-read h2, .cu-write h2 { font-size: 21px; font-weight: 650; line-height: 1.25; letter-spacing: -0.005em; }
-.cu-text { margin-top: 22px; font-size: 15px; line-height: 1.62; }
-.cu-en { margin-top: 14px; color: var(--ink-2); }
-.cu-en span { display: block; font-size: 11.5px; color: var(--ink-3); margin-bottom: 1px; }
-.cu-facts { margin-top: 24px; border-top: 1px solid var(--rule); }
+.cu-text { margin-top: 20px; font-size: 15px; line-height: 1.6; }
+.cu-text p { white-space: pre-line; }
+.cu-text p + p { margin-top: 0.85em; }
+.cu-en { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--rule-2); color: var(--ink-2); }
+.cu-en span { display: block; font-size: 11.5px; color: var(--ink-3); margin-bottom: 4px; }
+.cu-facts { margin-top: 18px; border-top: 1px solid var(--rule); }
+.cu-facts b { font-weight: 600; }
 .cu-facts > div { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--rule-2); font-size: 13px; line-height: 1.5; }
 .cu-facts dt { color: var(--ink-3); }
 .cu-reply { margin-top: 26px; }

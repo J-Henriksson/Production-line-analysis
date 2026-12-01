@@ -1,9 +1,10 @@
 // Customers: what customers write, and the part of the line it points at.
 //
-// Three panes, like a mail client that knows the plant. On the left the inbox: every customer mail
-// and support case. In the middle the one that is open: its text, in English if it was not, the
-// station it points at, and a reply. On the right the plant: where the mail lands, which stations
-// customers point at most, and for the one in question what could change there.
+// Three panes, like a mail client that knows the plant. On the left the inbox: every customer mail,
+// some of which opened a support case. In the middle the one that is open: who wrote it, the
+// station it points at, the pump it is about, the mail itself, in English too if it was not, and a
+// reply. On the right the plant: where the mail lands, which stations customers point at most, and
+// for the one in question what could change there.
 //
 // Databricks AI has read each text as it arrived (server/pipeline/feedback_read.sql). A new mail
 // can be written in and is read while you watch: its station first, then its translation and a
@@ -44,10 +45,11 @@ interface Draft {
 let drafts: Record<string, Draft | null> = {}; // null: being written
 
 export const EXAMPLES = [
-  { label: 'German', text: 'Die Pumpe vibriert stark bei voller Drehzahl, die ganze Rohrleitung zittert mit.' },
-  { label: 'Swedish', text: 'Pumpen läcker vid axeltätningen efter två veckor, det står vatten på golvet varje morgon.' },
-  { label: 'Norwegian', text: 'Lakken flasser av pumpehuset etter tre uker, og det ruster under.' },
-  { label: 'English', text: 'The carton arrived crushed and the terminal box cover is cracked.' },
+/** Mails a customer could send today, short enough to be typed in while the room watches. */
+  { label: 'German', text: 'Guten Tag,\nunsere neue PMP-400 vibriert bei voller Drehzahl so stark, dass die ganze Rohrleitung mitzittert. Fundament und Lager haben wir geprüft. Was können wir tun?\n\nMarkus Brandt, Hansa Gebäudetechnik' },
+  { label: 'Swedish', text: 'Hej,\nvår nya PMP-300 läcker vid axeltätningen efter bara två veckor, och det står vatten på golvet varje morgon. Kan ni skicka en tekniker?\n\nKarin Holmgren, Bergslagen Fjärrvärme' },
+  { label: 'Norwegian', text: 'Hei,\nlakken flasser av pumpehuset på vår PMP-200 etter bare tre uker, og det ruster under. Pumpen står innendørs. Kan dere ordne dette?\n\nOla Myklebust, Nordfjord Fjernvarme' },
+  { label: 'English', text: 'Hi,\nthe PMP-200 for our chiller job arrived today in a crushed carton, and the terminal box cover is cracked. We cannot install it like this. Please send a replacement.\n\nJim Halvorsen, Cascade Mechanical' },
 ];
 const LANG_CODE: Record<string, string> = { swedish: 'SV', english: 'EN', german: 'DE', finnish: 'FI', norwegian: 'NO', danish: 'DA' };
 const LANG_NAME: Record<string, string> = { SV: 'Swedish', EN: 'English', DE: 'German', FI: 'Finnish', NO: 'Norwegian', DA: 'Danish' };
@@ -66,7 +68,18 @@ const day = (ms: number) => {
 };
 const kr = (n: number) => Math.round(n).toLocaleString('sv-SE');
 const from = (f: Feedback) => f.customer ?? (f.source === 'new' ? 'New mail' : 'Support desk');
-const title = (f: Feedback) => f.subject ?? (f.source === 'new' ? f.text : f.en);
+/** A mail's paragraphs. Lines inside one (a greeting, a signature) stay on their own lines. */
+const paragraphs = (text: string) => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+/** A mail with no subject line goes by its first sentence, after the greeting. */
+const opening = (text: string) => {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const greeted = lines.length > 1 && lines[0].length < 40 && /[,!]$/.test(lines[0]);
+  return greeted ? lines[1][0].toUpperCase() + lines[1].slice(1) : lines[0] ?? '';
+};
+const title = (f: Feedback) => f.subject ?? opening(f.source === 'new' ? f.text : f.en);
+/** A pump shows its ship date when the mail came a few days or more after it. */
+const DAY = 86_400_000;
+const shippedBefore = (f: Feedback) => (f.shipped && f.at - f.shipped >= 3 * DAY ? f.shipped : null);
 const stationName = (step: string) => STATION_BY_ID[stationOfStep(step) ?? '']?.name ?? step;
 
 export function Customers() {
@@ -291,7 +304,9 @@ function Reading({ f, reply, onReply }: { f: Feedback; reply: Draft | null | und
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
-  const meta = fresh ? ['Just now', lang] : [from(f), `${f.channel ?? 'support case'}, ${day(f.at)}`, lang, f.id];
+  const who = f.sender ? [f.sender, f.customer].filter(Boolean).join(', ') : from(f);
+  const meta = fresh ? ['Just now', lang] : [who, `${f.channel ?? 'support desk'}, ${day(f.at)}`, lang, f.source === 'support case' ? `case ${f.id}` : f.id];
+  const shipped = shippedBefore(f);
   return (
     <article className="cu-read">
       <header>
@@ -299,16 +314,7 @@ function Reading({ f, reply, onReply }: { f: Feedback; reply: Draft | null | und
         <p className="cu-meta">{meta.filter(Boolean).join(' · ')}</p>
       </header>
 
-      <div className="cu-text">
-        <p>{f.text}</p>
-        {f.en !== f.text && (
-          <p className="cu-en">
-            <span>In English</span>
-            {f.en}
-          </p>
-        )}
-      </div>
-
+      {/* what the reading found, above the mail, so it shows however long the mail is */}
       <dl className="cu-facts">
         <div>
           <dt>Points at</dt>
@@ -340,7 +346,9 @@ function Reading({ f, reply, onReply }: { f: Feedback; reply: Draft | null | und
             <dt>Pump</dt>
             <dd>
               {f.serial}
+              {f.product && <><b>{f.product}</b> · </>}
               {f.step === 'shaft seal pressing' && f.lot && <span className="cu-dim"> · seal lot {f.lot}{f.supplier ? ` from ${f.supplier}` : ''}</span>}
+              {shipped && <span className="cu-dim"> · shipped {day(shipped)}</span>}
             </dd>
           </div>
         )}
@@ -353,6 +361,16 @@ function Reading({ f, reply, onReply }: { f: Feedback; reply: Draft | null | und
       </dl>
 
       <section className="cu-reply">
+      <div className="cu-text">
+        {paragraphs(f.text).map((p, i) => <p key={i}>{p}</p>)}
+        {f.en !== f.text && (
+          <div className="cu-en">
+            <span>In English</span>
+            {paragraphs(f.en).map((p, i) => <p key={i}>{p}</p>)}
+          </div>
+        )}
+      </div>
+
         <header>
           <h3>Reply{reply?.written && lang ? ` in ${lang}` : ''}</h3>
           {reply && <button className="btn line sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}
