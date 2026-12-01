@@ -197,6 +197,10 @@ flowchart LR
 - **After a YOLOv8 flag.** The VLM compares the close-up with the reference and describes the visible difference for the quality lead.
 - **When defect examples are scarce.** The VLM uses approved parts and the work instruction to flag possible issues on the first units. The quality engineer can start testing the inspection before a labelled defect set exists and validate it before using it on the line. [Research on inspection from good examples](https://arxiv.org/abs/2303.14814)
 
+**Build training data as the line runs.** The VLM would compare a flagged image with the approved reference and work instruction, then suggest a label for the operator to review. If it suggests a missing screw and the operator finds the screw on the part, the operator marks it as a false alarm. Inspektor would save the image with the reviewed label, building a dataset to train the next version of the detector.
+
+**VLM suggests a label → Operator confirms or corrects → Image and reviewed label feed detector training**
+
 Open a station to see the inspection evidence alongside the machine readings.
 
 <p align="center">
