@@ -62,7 +62,7 @@
 
 /* while it runs: the map's own furniture steps back, and the button a person has to press is marked */
 .touring .map-ui.controls, .touring .map-ui.ladder, .touring .map-ui.open-sheet { display: none; }
-.tour-await .casefile .approve .btn.solid { outline: 2px solid var(--ink); outline-offset: 4px; animation: tour-busy 0.8s ease-in-out infinite alternate; }
+.tour-await .casefile .approve .btn.solid, .tour-await [data-tour='ripple-fix'] { outline: 2px solid var(--ink); outline-offset: 4px; animation: tour-busy 0.8s ease-in-out infinite alternate; }
 
 @media (max-width: 900px) {
   .tour-bar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; bottom: 8px; padding: 13px 8px 10px 14px; }

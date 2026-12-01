@@ -9,6 +9,10 @@
 //
 // The presenter keeps control: Space holds it, → moves on (and is the approval, when the demo is
 // waiting for one), Esc leaves it. The one thing the demo never does by itself is approve.
+//
+// A scenario can have a walk of its own, played the same way from its Start button. The seal flaw's
+// walk is about one thing: how a problem at one check and one machine travels into the rest of the
+// plant, and how it is fixed from the Ripple page.
 
 import { create } from 'zustand';
 import { onDatabricks } from '../agent/dbx';
@@ -16,11 +20,15 @@ import { loadFeedback } from '../agent/feedback';
 import { camera } from '../map/camera';
 import { selectStation } from '../map/dynamic';
 import { EXAMPLES } from '../pages/Customers';
+import { SCENARIO_BY_ID } from '../data/scenarios';
 import { usePolicy } from '../sim/policy';
+import { rankFaults } from '../sim/ripple';
 import { useSim } from '../sim/store';
 import { useUI } from '../sim/ui';
 
 export type Card = 'title' | 'ladder' | 'end' | null;
+/** What is played: the whole demo, or one scenario's walk. */
+export type Script = 'demo' | { walk: string };
 
 interface TourState {
   on: boolean;
@@ -29,6 +37,8 @@ interface TourState {
   step: number;
   steps: number;
   chapter: string;
+  /** The chapters of what is playing, in order, for the marks along the caption. */
+  chapters: string[];
   /** The line under the picture. */
   say: string;
   /** A full-screen card over the app, and how much of it has been revealed. */
@@ -40,7 +50,7 @@ interface TourState {
   awaiting: boolean;
   /** When this run began: the Databricks calls since then are its own. */
   startedAt: number;
-  start: () => void;
+  start: (script?: Script) => void;
   stop: () => void;
   next: () => void;
   toggle: () => void;
@@ -102,8 +112,8 @@ interface Step {
 
 const seal = () => useSim.getState().st.D2;
 
-/** The approve button in the case file, while there is still something to approve. */
-export const approveButton = () => button(q('.casefile .approve'), /^Approve/);
+/** The approve button, while there is still something to approve: the case file's, or the one on the Ripple page. */
+export const approveButton = () => button(q('.casefile .approve'), /^Approve/) ?? q<HTMLButtonElement>('[data-tour="ripple-fix"]:not(:disabled)');
 
 const STEPS: Step[] = [
   {
@@ -267,8 +277,117 @@ const STEPS: Step[] = [
   },
 ];
 
-/** The chapters in order, for the marks along the caption. */
-export const CHAPTERS = [...new Set(STEPS.map((s) => s.chapter))];
+// ---------------------------------------------------------------------------
+// The seal flaw's own walk: one check, one machine, the rest of the plant, and the fix from Ripple
+// ---------------------------------------------------------------------------
+
+const station = (id: string) => useSim.getState().st[id];
+const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'];
+const kr = (n: number) => n.toLocaleString('en-US');
+
+function sealWalk(): Step[] {
+  const sc = SCENARIO_BY_ID.seal;
+  const [dock, , test, field] = sc.ladder;
+  const fixed = () => useSim.getState().incidents.seal?.resolvedAt != null;
+  return [
+    {
+      chapter: 'One check',
+      run: async (c) => {
+        // the lot is already on its way in when the walk begins
+        useSim.getState().trigger('seal');
+        camera.fitHall('A', 1500);
+        c.say('It starts at one quality check. Seal lot SL-2291 measures 68 Shore A at incoming inspection. That is inside the 70 ± 3 tolerance, so it passes.');
+        await c.wait(8000);
+      },
+    },
+    {
+      chapter: 'One machine',
+      run: async (c) => {
+        camera.fitHall('D', 1500);
+        c.say('A few minutes later those seals reach Seal Press S3. Watch the press: its camera sees them seat off-axis, and the breach is predicted before it happens.');
+        await c.wait(5000);
+        await c.until(() => station('D2').status === 'alert', 25000);
+        c.say('The press is past its limit, and its own health reads normal. So the machine is not the fault. It came in with the material, through a check that passed it.');
+        await c.wait(7500);
+      },
+    },
+    {
+      chapter: 'It travels',
+      run: async (c) => {
+        const ui = useUI.getState();
+        ui.select(null);
+        ui.setPins(true);
+        camera.setInset(0);
+        camera.fitPlant(1500);
+        c.say('A flaw does not stay where it starts. Every station the press feeds is exposed, and the numbered route shows where those pumps go next.');
+        await c.wait(5500);
+        await c.until(() => station('E1').status === 'alert', 22000);
+        c.say('There: the leak test in the next hall starts failing, and pumps queue at rework behind it. One check has become a problem in three halls.');
+        await c.wait(7500);
+        camera.fitChain(1500);
+        c.say(`And it does not stop at the gate. ${kr(sc.impact.field)} pumps with this supplier’s earlier lots are already with customers.`);
+        await c.wait(6500);
+      },
+    },
+    {
+      chapter: 'Ripple',
+      run: async (c) => {
+        useUI.getState().setPage('ripple');
+        c.say('Ripple shows the same flaw on one clock. It starts as a stain in one machine’s lane, lifts its hall, then moves the plant: the quality index falls and the money at risk climbs.');
+        await c.wait(10000);
+        show(q('.rp-side .hops'), 'center');
+        c.say('Every stop it reached is listed, with the data that shows it and the suspect pumps there.');
+        await c.wait(5500);
+        show(q('.rp-side .ladder'), 'center');
+        c.say(`And what it costs to stop it at each one: ${kr(dock.per)} kronor a seal at the dock, ${kr(test.per)} at the leak test, ${kr(field.per)} in the field.`);
+        await c.wait(7000);
+      },
+    },
+    {
+      chapter: 'Fix it',
+      run: async (c) => {
+        show(q('.rs.fix'), 'center');
+        const s = useSim.getState();
+        const moved = rankFaults(s).find((f) => f.sc.id === 'seal')?.touches.length ?? 0;
+        const machines = moved > 1 ? `${COUNT[moved] ?? moved} machines have drifted and they trace back to one fault. Fix it where it starts and they clear together` : 'What has drifted traces back to one fault. Fix it where it starts and it clears';
+        c.say(`Ripple ranks every open fault by what fixing it saves. ${machines}: ${Math.round((dock.per * dock.units) / 1000)} thousand kronor to fix, ${(sc.impact.exposure / 1e6).toFixed(2)} million kept.`);
+        await c.wait(8000);
+        if (!fixed() && approveButton()) {
+          useTour.setState({ awaiting: true });
+          c.dbx(onDatabricks() ? 'The approval is written to app.approvals' : null);
+          await c.until(fixed, 45000);
+          useTour.setState({ awaiting: false });
+          c.dbx(null);
+        }
+        if (!fixed()) {
+          c.say('Nothing is sent until a person approves, so the flaw keeps travelling.');
+          await c.wait(5000);
+          return;
+        }
+        show(q('.rp-body'), 'start');
+        c.say('Approved from Ripple, by a person. The lot is quarantined and the press runs on the next one. Watch the lanes clear in the order the flaw travelled.');
+        await c.wait(12000);
+      },
+    },
+    {
+      chapter: 'Recovered',
+      run: async (c) => {
+        if (!fixed()) return;
+        useUI.getState().setPage('plant');
+        camera.fitPlant(1500);
+        c.say(`Back on the plant, the press and the leak test are inside their limits again. One fault, traced to where it started and fixed there: ${(sc.impact.exposure / 1e6).toFixed(2)} million kronor kept.`);
+        await c.wait(9000);
+      },
+    },
+  ];
+}
+
+/** The walks scenarios have, by scenario. */
+const WALKS: Record<string, () => Step[]> = { seal: sealWalk };
+export const hasWalk = (id: string) => id in WALKS;
+
+const chaptersOf = (steps: Step[]) => [...new Set(steps.map((s) => s.chapter))];
+const stepsOf = (script: Script) => (script === 'demo' ? STEPS : WALKS[script.walk]?.() ?? []);
 
 /** Clear the stage: a calm plant on the story's own inspection plan, with nothing open. */
 function prepare() {
@@ -294,7 +413,7 @@ function prepare() {
   sim.setRunning(true);
 }
 
-async function play(gen: number) {
+async function play(gen: number, script: Script, steps: Step[]) {
   const c: Ctx = {
     say: (say) => useTour.setState({ say }),
     dbx: (dbx) => useTour.setState({ dbx }),
@@ -305,11 +424,13 @@ async function play(gen: number) {
   };
   try {
     prepare();
-    for (let i = 0; i < STEPS.length; i++) {
+    for (let i = 0; i < steps.length; i++) {
       skip = false;
-      useTour.setState({ step: i, chapter: STEPS[i].chapter });
-      await STEPS[i].run(c);
+      useTour.setState({ step: i, chapter: steps[i].chapter });
+      await steps[i].run(c);
     }
+    // the demo ends on its last card and stays there; a walk hands the app back
+    if (script !== 'demo' && gen === run) useTour.getState().stop();
   } catch (err) {
     if (!(err instanceof Stopped)) throw err;
   }
@@ -321,16 +442,22 @@ export const useTour = create<TourState>((set, get) => ({
   step: 0,
   steps: STEPS.length,
   chapter: '',
+  chapters: chaptersOf(STEPS),
   say: '',
   card: null,
   stage: 0,
   dbx: null,
   awaiting: false,
   startedAt: 0,
-  start: () => {
+  start: (script = 'demo') => {
+    const steps = stepsOf(script);
+    if (!steps.length) return;
     const gen = ++run;
-    set({ on: true, paused: false, step: 0, chapter: STEPS[0].chapter, say: '', card: 'title', stage: 0, dbx: null, awaiting: false, startedAt: Date.now() });
-    void play(gen);
+    set({
+      on: true, paused: false, step: 0, steps: steps.length, chapter: steps[0].chapter, chapters: chaptersOf(steps), say: '',
+      card: script === 'demo' ? 'title' : null, stage: 0, dbx: null, awaiting: false, startedAt: Date.now(),
+    });
+    void play(gen, script, steps);
   },
   stop: () => {
     run++;

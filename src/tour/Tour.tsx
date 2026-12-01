@@ -8,7 +8,7 @@ import { DEFAULT_ASSUMPTIONS, defaultPlan, planTotals, suggestedPlan } from '../
 import { SCENARIO_BY_ID } from '../data/scenarios';
 import { fmtSEK } from '../sim/money';
 import { Icon } from '../components/Icon';
-import { CHAPTERS, useTour } from './tour';
+import { useTour } from './tour';
 import './tour.css';
 
 const KIND: Record<DbxCall['kind'], string> = { warehouse: 'SQL warehouse', ai: 'AI functions', genie: 'Genie', write: 'Delta table' };
@@ -62,7 +62,7 @@ export function Tour() {
   }, [t.on, t.awaiting]);
 
   if (!t.on) return null;
-  const chapter = CHAPTERS.indexOf(t.chapter);
+  const chapter = t.chapters.indexOf(t.chapter);
   const last = calls[calls.length - 1];
   const live = onDatabricks();
   return (
@@ -73,7 +73,7 @@ export function Tour() {
 
       <div className={`tour-bar ${t.card === 'title' || t.card === 'end' ? 'quiet' : ''}`}>
         <div className="tour-marks">
-          {CHAPTERS.map((c, i) => <i key={c} className={i < chapter ? 'done' : i === chapter ? 'now' : ''} />)}
+          {t.chapters.map((c, i) => <i key={c} className={i < chapter ? 'done' : i === chapter ? 'now' : ''} />)}
         </div>
         <div className="tour-line">
           <div className="tour-chapter">{chapter + 1} · {t.chapter}{t.paused ? ' · paused' : ''}</div>

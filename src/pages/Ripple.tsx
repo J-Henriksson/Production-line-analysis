@@ -2,6 +2,8 @@
 //
 // Beside the timelines every open fault is ranked by what fixing it saves, with
 // the first thing to do about it and the machines where faults stack on each other.
+// A fault can be fixed from here: approving its actions sends them, and the lanes
+// clear in the order the flaw travelled.
 //
 // Three tiers of timelines share one clock. The plant has two lanes (its
 // quality index and the money at risk), every hall has one, every machine has
@@ -19,6 +21,7 @@ import { CAP, PQI_BAND, ageAt, at, fitSpan, machV, onTape, prodV, story, tape, t
 import { fmtSEK, sek as sekShort } from '../sim/money';
 import { selectStation } from '../map/dynamic';
 import { SOURCE } from '../panels/CaseFile';
+import { approveRemote, onDatabricks } from '../agent/dbx';
 import { Icon } from '../components/Icon';
 import { useUI } from '../sim/ui';
 import { usePolicy } from '../sim/policy';
@@ -1179,6 +1182,29 @@ function meetLines(f: RankedFault) {
   return out;
 }
 
+/** What became of each approval made from this page, by incident: where it was written, or why it was not. */
+const audits: Record<string, string> = {};
+
+/**
+ * Approves every action of a fault from here. On Databricks they are written to the approvals table,
+ * signed by whoever is signed in, as from the case file. Then the fix takes hold.
+ */
+async function approveFix(sc: Scenario) {
+  const actions = sc.actions.map((a) => ({ label: a.label, owner: a.owner }));
+  if (onDatabricks()) {
+    try {
+      const a = await approveRemote(sc.code, actions);
+      audits[sc.id] = `${a.rows} rows written to ${a.table}, approved by ${a.by}`;
+    } catch (err) {
+      audits[sc.id] = `not written to Databricks: ${(err as Error).message}`;
+    }
+  } else {
+    await new Promise((r) => setTimeout(r, 900));
+    audits[sc.id] = 'offline demo: on the Databricks App each action is written to app.approvals, signed by the person approving';
+  }
+  useSim.getState().resolve(sc.id);
+}
+
 interface FixFirstProps {
   ranked: RankedFault[];
   incidents: Record<string, IncidentRT>;
@@ -1198,6 +1224,13 @@ function FixFirst({ ranked, incidents, shown, pick, hot, setHot }: FixFirstProps
   const total = ranked.reduce((a, f) => a + f.saves, 0);
   const kept = fixed.reduce((a, sc) => a + sc.impact.exposure, 0);
   const n = ranked.length;
+  /** The fault whose approval is on its way. */
+  const [sending, setSending] = useState<string | null>(null);
+  const approve = (sc: Scenario) => {
+    if (sending) return;
+    setSending(sc.id);
+    void approveFix(sc).finally(() => setSending(null));
+  };
   return (
     <section className="rs fix">
       <header className="rs-h">
@@ -1275,15 +1308,29 @@ function FixFirst({ ranked, incidents, shown, pick, hot, setHot }: FixFirstProps
                       {act.label}
                       <small>{act.owner} · {sc.actions.length - 1} more in the case</small>
                     </p>
-                    <button
-                      className={`btn sm ${i === 0 ? 'solid' : 'line'}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        useUI.getState().investigate(sc.id);
-                      }}
-                    >
-                      Open case
-                    </button>
+                    <div className="fx-go">
+                      <button
+                        className={`btn sm ${i === 0 ? 'solid' : 'line'}`}
+                        data-tour={i === 0 ? 'ripple-fix' : undefined}
+                        disabled={sending != null}
+                        title="Sends every action in the case. The lanes clear as the fix takes hold"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          approve(sc);
+                        }}
+                      >
+                        {sending === sc.id ? (onDatabricks() ? 'Writing to Databricks…' : 'Dispatching…') : `Approve ${sc.actions.length} actions`}
+                      </button>
+                      <button
+                        className="btn sm line"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          useUI.getState().investigate(sc.id);
+                        }}
+                      >
+                        Open case
+                      </button>
+                    </div>
                   </div>
                 </div>
               </li>
@@ -1301,7 +1348,10 @@ function FixFirst({ ranked, incidents, shown, pick, hot, setHot }: FixFirstProps
             {fixed.map((sc) => (
               <li key={sc.id}>
                 <Icon name="check" size={12} />
-                <span>{sc.short} <span className="mono">{sc.code}</span></span>
+                <span>
+                  {sc.short} <span className="mono">{sc.code}</span>
+                  {audits[sc.id] && <small>{sc.actions.length} actions approved here · {audits[sc.id]}</small>}
+                </span>
                 {fixed.length > 1 && <span className="mono">{fmtSEK(sc.impact.exposure)}</span>}
               </li>
             ))}
