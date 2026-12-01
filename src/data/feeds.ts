@@ -54,6 +54,7 @@ export const FEEDS: Record<string, FeedDef> = {
 
 export interface FeedMeta {
   key: string;
+  duration?: number;
   desc?: string;
   title?: string;
   author?: string;
@@ -74,3 +75,27 @@ export function feedManifest() {
 }
 
 export const feedUrl = (key: FeedKey, ext: 'mp4' | 'jpg') => `${import.meta.env.BASE_URL}feeds/${key}.${ext}`;
+
+/** One tracked part in a clip: `[t, x, y, w, h]` keys (clip seconds, then a box as shares of the frame), drawn from the first key to the last. */
+export interface ClipObject {
+  keys: [number, number, number, number, number][];
+  /** Where on the part a flaw is marked, as shares of the part's own box. */
+  spot?: [number, number, number, number];
+}
+/** Where the part is in a clip, frame by frame, and the clip times at which each new part's stretch begins. */
+export interface ClipTrack {
+  units: number[];
+  objects: ClipObject[];
+  /** Units whose footage itself shows a marked defect. They play for the parts the station flags, the others for the parts it passes. */
+  flaw?: number[];
+}
+
+let tracks: Promise<Record<string, ClipTrack>> | null = null;
+
+/** Part tracks written next to the footage. A clip without one falls back to following the motion in the picture. */
+export function feedTracks() {
+  tracks ??= fetch(`${import.meta.env.BASE_URL}feeds/tracks.json`)
+    .then((r) => (r.ok ? r.json() : {}))
+    .catch(() => ({}));
+  return tracks;
+}

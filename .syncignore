@@ -4,6 +4,7 @@ docs
 .github
 README.md
 pitch.md
+pitch-v2.md
 databricks-mvp-plan.md
 hackathon-brief-manufacturing-quality-detective.md
 .env.example

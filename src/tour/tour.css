@@ -1,0 +1,73 @@
+/* The demo's own layer: two cards that open it, one that closes it, and the line under the picture. */
+
+.scen-demo { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 2px 0 12px; margin-bottom: 12px; border-bottom: 1px solid var(--ink); }
+
+.tour-card { position: fixed; inset: 0; z-index: 130; background: var(--ground); display: grid; align-content: center; justify-items: start; padding: 0 max(8vw, 40px) 14vh; animation: tour-in 0.5s ease both; }
+@keyframes tour-in { from { opacity: 0; } }
+.tour-card .k { font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 26px; }
+.tour-card .in { opacity: 1 !important; transform: none !important; }
+
+.tour-title ol { list-style: none; }
+.tour-title li { font-size: clamp(30px, 4.4vw, 68px); font-weight: 650; font-stretch: 84%; line-height: 1.14; letter-spacing: -0.01em; opacity: 0; transform: translateY(12px); transition: opacity 0.6s, transform 0.6s; }
+.tour-title li:last-child { color: var(--red); }
+.tour-title p { margin-top: 34px; max-width: 760px; font-size: clamp(16px, 1.4vw, 21px); line-height: 1.45; color: var(--ink-2); opacity: 0; transition: opacity 0.8s; }
+
+.tour-ladder ol { list-style: none; width: min(1040px, 100%); }
+.tour-ladder li { display: grid; grid-template-columns: 210px minmax(0, 1fr) 150px; column-gap: 22px; align-items: center; padding: 15px 0; border-top: 1px solid var(--rule); opacity: 0; transition: opacity 0.5s; }
+.tour-ladder .where { font-size: clamp(17px, 1.5vw, 23px); font-weight: 600; }
+.tour-ladder .bar { height: 16px; background: var(--rule-2); }
+.tour-ladder .bar i { display: block; height: 100%; background: var(--ink); transition: width 0.9s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.tour-ladder b { font-size: clamp(20px, 1.9vw, 30px); font-weight: 500; text-align: right; white-space: nowrap; }
+.tour-ladder small { grid-column: 2 / 4; font-size: 13px; color: var(--ink-3); margin-top: 5px; text-align: right; }
+.tour-ladder .worst .bar i { background: var(--red); }
+.tour-ladder .worst b { color: var(--red); }
+.tour-ladder p { margin-top: 28px; font-size: clamp(20px, 2vw, 30px); color: var(--ink-2); opacity: 0; transition: opacity 0.8s; }
+.tour-ladder p b { color: var(--ink); font-weight: 650; }
+
+.tour-end { row-gap: 34px; padding-bottom: 0; }
+.tour-end .blk { width: min(1180px, 100%); opacity: 0; transform: translateY(10px); transition: opacity 0.7s, transform 0.7s; }
+.tour-end .k { margin-bottom: 12px; }
+.tour-end .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--ink); }
+.tour-end .three > div { padding: 14px 22px 0 0; }
+.tour-end dd { font-size: clamp(28px, 3.2vw, 50px); font-weight: 500; line-height: 1.1; white-space: nowrap; }
+.tour-end dd.dim { color: var(--ink-3); }
+.tour-end dt { font-size: clamp(13px, 1.05vw, 16px); color: var(--ink-2); margin-top: 6px; }
+.tour-end .dbx ul { list-style: none; border-top: 1px solid var(--ink); }
+.tour-end .dbx li { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--rule-2); font-size: clamp(13px, 1.1vw, 16.5px); color: var(--ink-2); }
+.tour-end .dbx li b { color: var(--ink); font-weight: 650; }
+.tour-end .note { border-top: 1px solid var(--ink); padding-top: 12px; max-width: 760px; font-size: 15px; line-height: 1.5; color: var(--ink-2); }
+.tour-end .go { display: flex; gap: 8px; margin-top: 20px; }
+
+/* the line under the picture */
+.tour-bar { position: fixed; left: 50%; bottom: 20px; z-index: 140; transform: translateX(-50%); width: min(1280px, calc(100vw - 40px)); display: grid; grid-template-columns: minmax(0, 1fr) 300px auto; column-gap: 26px; align-items: center; padding: 15px 14px 15px 22px; background: var(--ink); color: var(--on-ink); box-shadow: 0 14px 44px rgba(0, 0, 0, 0.45); }
+.tour-marks { position: absolute; left: 0; right: 0; top: 0; display: flex; gap: 2px; }
+.tour-marks i { flex: 1; height: 3px; background: color-mix(in srgb, var(--on-ink) 22%, transparent); }
+.tour-marks i.done { background: color-mix(in srgb, var(--on-ink) 55%, transparent); }
+.tour-marks i.now { background: var(--red); }
+.tour-chapter { font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.6; }
+.tour-say { margin-top: 4px; font-size: 20px; font-weight: 500; line-height: 1.36; animation: tour-say 0.45s ease both; }
+.tour-say:empty { display: none; }
+@keyframes tour-say { from { opacity: 0; transform: translateY(4px); } }
+.tour-dbx { align-self: stretch; padding-left: 20px; border-left: 1px solid color-mix(in srgb, var(--on-ink) 25%, transparent); display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+.tour-dbx p { margin-top: 4px; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.tour-dbx p.dim { font-weight: 400; opacity: 0.7; }
+.tour-dbx p.busy { animation: tour-busy 0.9s ease-in-out infinite alternate; }
+@keyframes tour-busy { from { opacity: 0.45; } to { opacity: 1; } }
+.tour-dbx small { margin-top: 3px; font-size: 10.5px; opacity: 0.7; }
+.tour-keys { display: flex; gap: 2px; }
+.tour-keys button { width: 30px; height: 30px; display: grid; place-items: center; color: inherit; opacity: 0.6; }
+.tour-keys button:hover { opacity: 1; background: color-mix(in srgb, var(--on-ink) 14%, transparent); }
+.tour-bar.quiet { grid-template-columns: minmax(0, 1fr) auto; width: auto; min-width: 340px; padding: 12px 10px 10px 18px; }
+.tour-bar.quiet .tour-dbx { display: none; }
+
+/* while it runs: the map's own furniture steps back, and the button a person has to press is marked */
+.touring .map-ui.controls, .touring .map-ui.ladder, .touring .map-ui.open-sheet { display: none; }
+.tour-await .casefile .approve .btn.solid { outline: 2px solid var(--ink); outline-offset: 4px; animation: tour-busy 0.8s ease-in-out infinite alternate; }
+
+@media (max-width: 900px) {
+  .tour-bar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; bottom: 8px; padding: 13px 8px 10px 14px; }
+  .tour-dbx { display: none; }
+  .tour-say { font-size: 15.5px; }
+  .tour-ladder li { grid-template-columns: 120px minmax(0, 1fr) 110px; column-gap: 12px; }
+  .tour-end .three { grid-template-columns: 1fr; }
+}

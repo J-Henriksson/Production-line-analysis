@@ -78,22 +78,32 @@ async function token() {
   } else {
     throw new Error('no credentials: DATABRICKS_CLIENT_ID/SECRET, DATABRICKS_CONFIG_PROFILE or DATABRICKS_TOKEN');
   }
-  cached = { token: body.access_token, until: Date.now() + (body.expires_in - 60) * 1000 };
+  // The CLI hands out a token it may have had for a while: `expires_in` is then its full lifetime, not
+  // what is left of it. `expiry` is the moment it stops working, so that is what to go by.
+  const left = body.expiry ? Date.parse(body.expiry) - Date.now() : body.expires_in * 1000;
+  cached = { token: body.access_token, until: Date.now() + left - 60_000 };
   return cached.token;
 }
 
 /** `as`: a token to call with instead of the app's own, such as the signed-in user's. */
 async function api(method, route, body, as) {
-  const res = await fetch(`${HOST}${route}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${as || (await token())}`,
-      'content-type': 'application/json',
-      // picks the workspace when the host is shared by several (diggibyte.databricks.com is)
-      ...(ORG ? { 'x-databricks-org-id': ORG } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const call = async () =>
+    fetch(`${HOST}${route}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${as || (await token())}`,
+        'content-type': 'application/json',
+        // picks the workspace when the host is shared by several (diggibyte.databricks.com is)
+        ...(ORG ? { 'x-databricks-org-id': ORG } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  let res = await call();
+  // the app's own token went stale before its time: fetch a new one and ask once more
+  if ((res.status === 401 || res.status === 403) && !as && cached.token) {
+    cached = { token: '', until: 0 };
+    res = await call();
+  }
   if (!res.ok) throw new Error(`${method} ${route} → ${res.status} ${await res.text()}`);
   return res.json();
 }

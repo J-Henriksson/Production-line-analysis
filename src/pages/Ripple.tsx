@@ -162,9 +162,6 @@ export function Ripple() {
       <header className="pg-head">
         <div className="pg-title">
           <h1>Ripple</h1>
-          <p>
-            How far a flaw got before it was caught, and what containing it costs now. A flaw does not damage the machines it passes; it travels inside the pumps. So containment has to find every suspect pump, wherever it has got to. The list on the right ranks the open faults by what fixing each one saves.
-          </p>
         </div>
         <div className="rp-ctl">
           <div className="seg rp-seg">
@@ -201,9 +198,6 @@ export function Ripple() {
               <span><i className="k-route" />the flaw's route</span>
             </div>
           </header>
-          <p className="seis-read">
-            <b>How to read it:</b> time runs left to right, and the right edge is now. Each row is one station; grey means it is running normally. A row turns <b className="r">red</b> when the parts it makes or tests leave their normal, and gets <b className="a">amber stripes</b> when suspect pumps are on their way through it. The white line follows the flaw, and its numbers match the route on the right. The top two rows add it all up: the plant's quality index, and the money at stake.
-          </p>
           <Timeline
             view={view}
             over={over}

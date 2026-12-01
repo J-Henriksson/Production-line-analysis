@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { STATIONS } from '../data/plant';
 import {
-  DEFAULT_ASSUMPTIONS, TIER_BY_ID, defaultPlan, suggestedPlan,
-  type Assumptions, type Method, type Plan, type StationPolicy, type Tier,
+  DEFAULT_ASSUMPTIONS, DEFAULT_THRESHOLD, defaultPlan, suggestedPlan,
+  type Assumptions, type Method, type Plan, type StationPolicy,
 } from '../data/policy';
 
 const KEY = 'inspektor-plan-v1';
@@ -24,8 +24,14 @@ function load(): Saved {
     if (!raw) return fresh;
     const s = JSON.parse(raw) as Partial<Saved>;
     // stations added since the plan was saved get their default
-    const plan = { ...fresh.plan, ...(s.plan ?? {}) };
-    for (const st of STATIONS) if (!plan[st.id]) plan[st.id] = fresh.plan[st.id];
+    const plan: Plan = { ...fresh.plan };
+    for (const st of STATIONS) {
+      const p = (s.plan ?? {})[st.id] as (StationPolicy & { tier?: string }) | undefined;
+      if (!p) continue;
+      // plans saved while stations had tiers: a limit that was only the tier's default becomes the standard one
+      const tierLimit = p.tier === 'critical' ? 0.9 : p.tier === 'low' ? 0.7 : null;
+      plan[st.id] = { method: p.method, threshold: tierLimit != null && p.threshold === tierLimit ? DEFAULT_THRESHOLD : p.threshold };
+    }
     return {
       plan,
       offset: typeof s.offset === 'number' ? s.offset : 0,
@@ -39,7 +45,6 @@ function load(): Saved {
 
 interface PolicyState extends Saved {
   setStation: (id: string, patch: Partial<StationPolicy>) => void;
-  setTier: (id: string, tier: Tier) => void;
   setMethod: (id: string, method: Method) => void;
   setOffset: (v: number) => void;
   setAssumptions: (patch: Partial<Assumptions>) => void;
@@ -69,8 +74,6 @@ export const usePolicy = create<PolicyState>((set, get) => {
   return {
     ...load(),
     setStation: (id, patch) => commit({ plan: { ...get().plan, [id]: { ...get().plan[id], ...patch } }, origin: 'edited' }),
-    // a tier brings its default limit with it; the limit can still be set on its own afterwards
-    setTier: (id, tier) => get().setStation(id, { tier, threshold: TIER_BY_ID[tier].threshold }),
     setMethod: (id, method) => get().setStation(id, { method }),
     setOffset: (offset) => commit({ offset }),
     setAssumptions: (patch) => commit({ assumptions: { ...get().assumptions, ...patch } }),
@@ -85,7 +88,7 @@ export const usePolicy = create<PolicyState>((set, get) => {
     setRates: (rates, source) =>
       commit({ assumptions: { ...get().assumptions, rates: { ...get().assumptions.rates, ...rates }, ratesFrom: { source, at: new Date().toISOString(), stations: Object.keys(rates).length } } }),
     clearRates: () => commit({ assumptions: { ...get().assumptions, rates: {}, ratesFrom: null } }),
-    applySuggested: () => commit({ plan: suggestedPlan(get().assumptions), origin: 'suggested' }),
+    applySuggested: () => commit({ plan: suggestedPlan(get().assumptions, get().plan), origin: 'suggested' }),
     resetDefault: () => commit({ plan: defaultPlan(), offset: 0, assumptions: DEFAULT_ASSUMPTIONS, origin: 'default' }),
   };
 });
@@ -94,7 +97,7 @@ const clampThr = (v: number) => Math.max(0.5, Math.min(0.99, v));
 
 /** The alert limit a station runs with right now: its own, shifted by the plant-wide tighten/loosen. */
 export const thrOf = (id: string, s: Pick<PolicyState, 'plan' | 'offset'> = usePolicy.getState()) =>
-  clampThr((s.plan[id]?.threshold ?? 0.8) + s.offset);
+  clampThr((s.plan[id]?.threshold ?? DEFAULT_THRESHOLD) + s.offset);
 
 export const methodOf = (id: string, s: Pick<PolicyState, 'plan'> = usePolicy.getState()): Method => s.plan[id]?.method ?? 'video';
 

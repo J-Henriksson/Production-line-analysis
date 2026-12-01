@@ -9,6 +9,9 @@ export interface Cam {
 
 type Rect = { x: number; y: number; w: number; h: number };
 
+/** Zoom from which a machine's card carries its full sheet. Below it the card shows the headline figures only. */
+const SHEET_K = 2.2;
+
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const sstep = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -100,6 +103,8 @@ class CameraController {
       chain: 1 - sstep(0.76, 0.96, r), // suppliers and customers beyond the fence
       plant: sstep(0.6, 0.8, r) * (1 - line), // hall-level summaries
       line, // station names and equipment
+      // each machine's card (picture, product, machine): all there by the time one hall fills the view
+      cards: sstep(Math.max(0.72, pk * 2.1), Math.max(0.85, pk * 2.45), k),
       machine: sstep(Math.max(1.85, pk * 4.4), Math.max(2.4, pk * 5.6), k), // camera, product, components
     };
   }
@@ -128,6 +133,8 @@ class CameraController {
     st.setProperty('--l0', b.chain.toFixed(3));
     st.setProperty('--nl0', (1 - b.chain).toFixed(3));
     st.setProperty('--l1', b.plant.toFixed(3));
+    st.setProperty('--l2', b.cards.toFixed(3));
+    st.setProperty('--nl2', (1 - b.cards).toFixed(3));
     st.setProperty('--l3', b.machine.toFixed(3));
     st.setProperty('--nl3', (1 - b.machine).toFixed(3));
     const k = this.cam.k;
@@ -136,6 +143,8 @@ class CameraController {
     st.setProperty('--ik', (1 / k).toFixed(4));
     // machine sheets: type grows with the sheet, from 1x to 1.7x
     st.setProperty('--mk', (Math.max(1, Math.min(1.7, k / 2.2)) / k).toFixed(4));
+    // machine cards in a hall overview: type that grows with the card, from 0.8x to 1.6x
+    st.setProperty('--ck', (Math.max(0.8, Math.min(1.6, k)) / k).toFixed(4));
     st.setProperty('--ms', (Math.max(Math.min(6, 34 * k), Math.min(15, 13 * k * 0.42)) / (13 * k)).toFixed(3));
     const level = b.machine > 0.5 ? 'machine' : lod > 0.5 ? 'floor' : b.chain > 0.5 ? 'chain' : 'plant';
     const cl = this.svg.classList;
@@ -145,6 +154,8 @@ class CameraController {
     cl.toggle('is-plant', lod <= 0.5);
     cl.toggle('is-machine', level === 'machine');
     cl.toggle('is-chain', level === 'chain');
+    const cards = b.cards > 0.02;
+    cl.toggle('has-cards', cards);
     for (const fn of this.listeners) fn(this.cam);
 
     // what is under the centre of the view: the hall at line level, the machine at machine level
@@ -176,7 +187,8 @@ class CameraController {
         if (bd > CELL.w) station = null;
       }
     }
-    useUI.getState().setLevel(level, focus, station);
+    // a card has room for the full sheet once it is about 340 px wide
+    useUI.getState().setLevel(level, focus, station, cards, k >= SHEET_K);
   }
 
   visibleCenter() {

@@ -4,6 +4,7 @@ import { SCENARIOS } from '../data/scenarios';
 import { useSim } from '../sim/store';
 import { useUI } from '../sim/ui';
 import { Icon } from '../components/Icon';
+import { useTour } from '../tour/tour';
 
 /** Scenario controls: start or clear a flaw. */
 export function Scenarios() {
@@ -23,6 +24,21 @@ export function Scenarios() {
   if (!open) return null;
   return (
     <div className="scen">
+      <div className="scen-demo">
+        <div>
+          <div className="scen-t">The demo</div>
+          <div className="scen-d">The whole story, told by the app itself, in about three minutes</div>
+        </div>
+        <button
+          className="btn solid sm"
+          onClick={() => {
+            useUI.getState().setScenarios(false);
+            useTour.getState().start();
+          }}
+        >
+          Run
+        </button>
+      </div>
       <div className="scen-h">Introduce a flaw</div>
       {SCENARIOS.map((sc, i) => {
         const inc = incidents[sc.id];

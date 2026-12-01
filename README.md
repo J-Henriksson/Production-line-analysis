@@ -41,6 +41,7 @@ Because a small flaw at one station never stays at that station.
 - [When confidence dips, the map reacts](#when-confidence-dips-the-map-reacts)
 - [One flaw, the whole plant](#one-flaw-the-whole-plant)
 - [From alert to root cause](#from-alert-to-root-cause)
+- [Customers: every mail tied to the line](#customers-every-mail-tied-to-the-line)
 - [Intended effect](#intended-effect)
 - [How easily it applies to your plant](#how-easily-it-applies-to-your-plant)
 - [Try it](#try-it)
@@ -83,15 +84,17 @@ The whole interface is one drawing of the factory. Scrolling does not switch scr
 <tr>
 <td align="center"><b>Supply chain</b><br/><sub>who feeds the plant, who it ships to</sub></td>
 <td align="center"><b>Plant</b><br/><sub>halls and what flows between them</sub></td>
-<td align="center"><b>Line</b><br/><sub>stations and conveyors</sub></td>
+<td align="center"><b>Line</b><br/><sub>one hall, every machine with its picture</sub></td>
 <td align="center"><b>Machine</b><br/><sub>camera, product, components</sub></td>
 </tr>
 </table>
 
 - **Supply chain.** Five suppliers on the way in, four customer groups on the way out, the plant as eight blocks. A flaw that started at a supplier is marked all the way back to that supplier; one that reached the field is marked out to the customers who have it.
 - **Plant.** Eight halls, 40 machines, every conveyor between them. Each hall carries what it has lost today and its quality index. Line weight is what one part is worth at that point. Dotted lines are utilities: compressed air, coolant, cooling water. Hover a machine and everything it feeds stays inked while the rest steps back.
-- **Line.** Scroll in or click a hall. Equipment footprints, station names, both readings and the value of a part at each station appear. Squares are process steps; diamonds are inspection gates.
-- **Machine.** Keep scrolling. Above the conveyor: the machine's camera, playing live in place on the drawing, and what the model says about the product. Below it: the machine's own health, OEE and component readings.
+- **Line.** Scroll in or click a hall. Every machine in it carries a card, so one hall reads as an overview. Above the conveyor: what watches the product (the camera playing live, or the instrument of the station's method) and its quality figure. Below it: the machine's health, OEE and the component furthest from normal. Squares are process steps; diamonds are inspection gates. Click a card to open the machine.
+- **Machine.** Keep scrolling. The card opens into the full sheet: the picture, what the model says about the product, the defect rate and the money lost here, and all the machine's component readings.
+
+**The cameras keep pace with the line.** Parts ride the belts on one clock, and every station view reads the same clock. A part reaching a machine on the drawing is the next part coming into that machine's picture: the clip runs faster at a fast station and slower at a slow one, and waits on its last frame when the next part is not due yet. Sensor readings, sound recordings and manual samples step on the same arrivals.
 
 A caption along the top of the map says how to read the level you are at, with a live money line under it. The ladder at the bottom right jumps between levels. `Esc` steps back up one level.
 
@@ -209,10 +212,11 @@ Open a station to see the inspection evidence alongside the machine readings.
 <img src="docs/shots/station-live.jpg" width="100%" alt="Seal Press S3 station panel with the line camera, model view, confidence figures and the confidence chart crossing the threshold" />
 </p>
 
-- **Line camera** with the detection drawn on the frame. At machine altitude the same camera plays in place on the map. *Use my camera* runs the same overlay on your own device's camera.
-- **Model view**: the patches of the picture that differ most from what the previous frames predicted. It is computed from the actual pixels, 32 × 18 patches per frame, so it follows whatever the camera sees.
-- **Prediction error** per frame, as a running trace under the picture.
-- **3D model**: an orbitable model of the station and the camera's field of view. Its work surface shows the part with the detections drawn on it.
+- **Method tabs**: Video, Image, Sensor, Acoustic, Manual, None. The tab is the station's inspection method, and the view under it is that method's own: a live clip for the video model, one still per part for the image model, a run chart against limits for a sensor, a spectrogram for the acoustic model, the belt with one part in twenty pulled off for an inspector, and the parts going by unchecked when nothing looks at them.
+- **Line camera** with the classification window drawn on the part itself. [`public/feeds/tracks.json`](public/feeds/tracks.json) says where the part is in each clip, frame by frame, so the window follows the part, there is none when no part is in view, and a flagged part gets a second, smaller window on the flaw. *Use my camera* runs the overlay on your own device's camera, following the motion in the picture.
+- **Overlay**: the patches of the picture that differ most from what the previous frames predicted. It is computed from the actual pixels, 32 × 18 patches per frame, so it follows whatever the camera sees.
+- **Prediction error** per frame, as a running trace under the picture, with a line each time a new part arrives.
+- **3D model** (the cube button on the picture): an orbitable model of the station and the camera's field of view. Its work surface shows the part with the detections drawn on it.
 - **Quality confidence**, live, against the alert threshold, with a forecast of where the trend is heading.
 - **Defect classes** with a probability for each.
 - **Machine**: health, OEE with its three factors, and the component readings.
@@ -316,13 +320,12 @@ The left rail lists these stops in order as they happen, and the same route is m
 
 Not every station needs a camera. The **Inspection plan** page is the plant's control plan made live. Each station has:
 
-- **A tier.** Critical, standard or low, with default alert limits of 0.90, 0.80 and 0.70.
 - **A method.** A video model sees what only shows in motion, like a seal going in off-axis as the press comes down. An image model sees the finished surface. A sensor rule checks one measured value: weight, laser dimension, hardness, torque or leak rate. There's also acoustic, manual sampling, or nothing.
-- **Its own alert limit.** The slider in the top bar now shifts every station's limit at once.
+- **Its own alert limit.** Every station starts at the standard 0.80. The slider in the top bar shifts every station's limit at once.
 
 **A method only sees some flaws, and that is what makes the plan matter.** The page shows where each incident is caught under the current plan, and what it would cost without that one check. Take the camera off Seal Press S3 and the soft-seal incident is caught at the leak test instead: SEK 255k rather than SEK 13k. Turn off the leak test as well and it reaches customers: SEK 2.12M. Machine-side faults (spindle, compressed air) are caught by telemetry whatever the plan.
 
-**Suggest a plan** picks, for each station, the method whose expected yearly saving beats its cost by the most. The saving is based on the station's throughput, the flaw rate, how much of a flaw that method sees on that kind of equipment, and how much a flaw costs if it gets past this station to the next inspection gate. Every assumption is editable at the bottom of the page. The same controls sit at the top of each station's sheet, and the case file says where the current plan catches the incident.
+**Suggest a plan** picks, for each station, the method whose expected yearly saving beats its cost by the most. The saving is based on the station's throughput, the flaw rate, how much of a flaw that method sees on that kind of equipment, and how much a flaw costs if it gets past this station to the next inspection gate. Every assumption is editable at the bottom of the page. The method and the limit can also be set at the top of each station's sheet, where choosing a method switches the view to that method's own, and the case file says where the current plan catches the incident.
 
 The plan is kept in the browser. `?policy=default` starts from the default plan, for recording a demo.
 
@@ -364,6 +367,22 @@ An alert says something is wrong. The detective says why, using data the plant a
 <img src="docs/shots/report-pages.jpg" width="100%" alt="The four pages of the downloaded PDF: shift summary, the incident over two pages, and machines, events and sources" />
 <br/><sub>The downloaded file, page by page. A sample is in <a href="docs/sample-quality-report.pdf"><code>docs/sample-quality-report.pdf</code></a>.</sub>
 </p>
+
+## Customers: every mail tied to the line
+
+The **Customers** page starts from the other end: what customers write. It is laid out like a mail client that knows the plant.
+
+- **Inbox**, on the left: every customer mail and support case, newest first, each with the station it points at. A red mark means an incident is open at that station.
+- **The open mail**, in the middle: its text, in English if it was not, the station it points at, the open incident if there is one, the pump and its seal lot, and a reply. Click any mail to open it. *Draft a reply* writes one in the customer's own language; a person sends it.
+- **The plant**, on the right: a small plan with a square on each station customers point at and the number of mails, a table of those stations with most mails first, and for the station in question what customers say about it, what watches it today, and where to start improving it. A square or a table row narrows the inbox to that station.
+
+Databricks AI has read each text as it arrived. **`ai_gen`** puts it in English, whatever language it came in. **`ai_classify`** picks the step of the line the complaint points at, from the plant's own process steps: a leak at the shaft seal points at seal pressing, vibration at high speed points at rotor balancing. **`ai_gen`** also says in one sentence what the customers pointing at a step report. The rest is ordinary SQL: the serial number in the case, the seal lot built into that pump, and the lot's supplier.
+
+**A new mail is read while you watch.** *New mail* opens an empty one; type or paste what a customer wrote, in any language, or pick an example. `ai_classify` names its language and its station in about four seconds, and the mail lands on the plan of the plant. A moment later `ai_gen` has it in English with a reply drafted in the customer's language. If it points at a station with an open incident, the mail says which.
+
+**Where the data lives.** The reading is a pipeline step, so the page opens at once: [`server/pipeline/feedback_read.sql`](server/pipeline/feedback_read.sql) reads `crm.support_cases` and `crm.customer_mails` into `silver.customer_feedback_read`, and [`feedback_steps.sql`](server/pipeline/feedback_steps.sql) writes the sentence per step. The page asks for the result with [`server/queries/feedback_to_line.sql`](server/queries/feedback_to_line.sql); a new mail goes through [`feedback_read_one.sql`](server/queries/feedback_read_one.sql) and [`feedback_reply_one.sql`](server/queries/feedback_reply_one.sql). *Powered by Databricks*, next to the page title, prints all five. In the hackathon workspace that is 52 cases and mails in six languages, pointing at twelve stations; 17 point at Seal Press S3, and 15 of those pumps carry a seal from one supplier, the same 17 and 15 the case file cites. The 32 mails in `crm.customer_mails` are demo data written for this ([`customer_mails.sql`](server/pipeline/customer_mails.sql)); the 20 support cases were already in the workspace.
+
+Off Databricks the page shows a saved copy of that result ([`feedback.snapshot.json`](src/data/feedback.snapshot.json)), and a new mail is read by keyword rules that stand in for the model; the open mail says so. To run it live from a laptop: `npm run server` in one terminal, `npm run dev` in another, and open the page with `?agent=genie`.
 
 ## Intended effect
 
@@ -467,15 +486,20 @@ npm run build      # static bundle in dist/
 
 ### Three-minute tour
 
+**Let the app tell it.** *Scenarios → The demo → Run* (or `?demo` in the address) plays the whole seal story by itself, in about two and a half minutes: the problem on a title card, what late costs, the lot arriving and being caught at the press, how far it got, the case file with two of its claims run on the SQL warehouse, the Customers page with a new mail read live, the approval, and a closing card with what it saved. A line under the picture says what is happening, and next to it what Databricks just did, with the rows and the seconds as each call comes back. `Space` holds it, `→` moves on, `Esc` leaves it. The demo never approves by itself: at that step it waits, and `→` or the *Approve* button is the person approving. Off Databricks it runs on saved results and says so.
+
+The same story by hand:
+
 1. **Load the page.** The plant comes up calm, nothing at risk. Scroll out to the supply chain and back. Hover a station in Hall A to show how much of the plant it feeds.
 2. **Watch Seal Press S3.** It gets a blue *breach predicted* chip, then turns red. Amber spreads downstream, and the route of the flaw is marked back to the supplier lot.
 3. **Read the rail.** The cause is a seal lot that passed incoming QC. Nothing was out of spec.
 4. **Scroll into Seal Press S3.** The camera plays on the machine: product in red, machine health normal, so the cause is the material. Click it for the full sheet and the **3D model**.
 5. **Ripple view.** The incident plays back on three sets of timelines: one machine, then its hall, then the plant's money at risk. *Fix first* says what fixing it saves and what to do first. Then the price ladder: 200× between the dock and the field.
-6. **Open case.** Walk through the evidence and the SEK 2.38M exposure, then **Approve**. S3 recovers and *Saved through quality control* jumps by the same amount.
-7. **Architecture.** The same flaw's path through the system, and the write-back after approval.
-8. **Report.** The same shift as a PDF: download it and open the incident page with its signature line.
-9. **Compressed air (`4`).** A compressor filter clogs and five machines in Assembly drift together: the machine-side version of the same story. Start it while the seal flaw is still open and the Ripple page ranks the two.
+6. **Customers.** Every mail, read by Databricks AI and tied to a station. Seventeen point at Seal Press S3, the same machine that is red on the map, and fifteen of those pumps carry a seal from one supplier. **New mail**, the Swedish example, **Read with Databricks**: a new complaint lands on the same station, names the open incident, and gets a reply drafted in Swedish.
+7. **Open case.** Walk through the evidence and the SEK 2.38M exposure, then **Approve**. S3 recovers and *Saved through quality control* jumps by the same amount.
+8. **Architecture.** The same flaw's path through the system, and the write-back after approval.
+9. **Report.** The same shift as a PDF: download it and open the incident page with its signature line.
+10. **Compressed air (`4`).** A compressor filter clogs and five machines in Assembly drift together: the machine-side version of the same story. Start it while the seal flaw is still open and the Ripple page ranks the two.
 
 | Key | Action |
 |---|---|
@@ -488,7 +512,7 @@ npm run build      # static bundle in dist/
 
 On a phone, use **Scenarios** in the top bar.
 
-URL flags: `?auto=0` opens with no scenario running; `?theme=light` or `?theme=dark` picks the colour scheme; `?policy=default` resets the inspection plan.
+URL flags: `?demo` starts the demo; `?auto=0` opens with no scenario running; `?theme=light` or `?theme=dark` picks the colour scheme; `?policy=default` resets the inspection plan.
 
 ### Where to change things
 
@@ -496,19 +520,27 @@ URL flags: `?auto=0` opens with no scenario running; `?theme=light` or `?theme=d
 |---|---|
 | [`src/data/plant.ts`](src/data/plant.ts) | Company name, halls, machines, conveyors, utility lines, suppliers and customers, component readings per machine type |
 | [`src/data/scenarios.ts`](src/data/scenarios.ts) | Incidents: which stations they hit, the ripple steps, the cost ladder, evidence, actions, answers, support cases |
-| [`src/data/policy.ts`](src/data/policy.ts) | The inspection plan: tiers, methods, what each method sees, the default plan, where an incident is caught, the suggested plan |
+| [`src/data/policy.ts`](src/data/policy.ts) | The inspection plan: methods, what each method sees, the default plan, where an incident is caught, the suggested plan |
+| [`src/data/feedback.ts`](src/data/feedback.ts) | The process steps a customer complaint can point at, with the station and the first improvement for each |
+| [`server/pipeline/`](server/pipeline) | What runs before the app: the demo's customer mails, and the two statements in which Databricks AI reads every case and mail (`ai_gen`, `ai_classify`) |
+| [`server/queries/`](server/queries) | What the app runs on the SQL warehouse, by name: the evidence checks, the defect rates, the Customers page, and the reading of one new mail |
+| [`src/agent/feedback.ts`](src/agent/feedback.ts) | Loads the customer feedback and reads a new mail: on the warehouse when it can, from the saved copy and stand-in rules when it cannot |
 | [`src/data/feeds.ts`](src/data/feeds.ts) | The camera source for each station |
+| [`public/feeds/tracks.json`](public/feeds/tracks.json) | Per clip: where the part is in each frame (keyed boxes), where a flaw on it is marked, and the clip times at which each new part's stretch begins |
 | [`src/data/architecture.ts`](src/data/architecture.ts) | Boxes, arrows and tables on the Architecture page |
 | [`src/sim/store.ts`](src/sim/store.ts) | Live plant state: product confidence, machine health, OEE, forecasts, downstream exposure |
+| [`src/sim/line.ts`](src/sim/line.ts) | The line clock: when each part reaches each station. The belts on the map and every station view read it |
 | [`src/sim/ripple.ts`](src/sim/ripple.ts) | Step states, routes along the conveyors, reach figures, money at risk, the ranking of open faults |
 | [`src/sim/tape.ts`](src/sim/tape.ts) | The 20 minutes of history the Ripple page draws from: drift per machine, per hall and for the plant |
 | [`src/sim/money.ts`](src/sim/money.ts) | How SEK figures are written |
 | [`src/report/`](src/report) | The PDF report: what it says ([`data.ts`](src/report/data.ts)), how the pages are laid out ([`layout.ts`](src/report/layout.ts)), and the writer that turns them into a file ([`pdf.ts`](src/report/pdf.ts)) |
-| [`src/map/`](src/map) | The plant drawing, the camera and its four altitudes, the in-place machine camera |
-| [`src/video/CameraFeed.tsx`](src/video/CameraFeed.tsx) | Line camera and the overlay computed from its pixels |
+| [`src/map/`](src/map) | The plant drawing, the camera and its four altitudes, each machine's card and the cameras playing in place on them |
+| [`src/video/CameraFeed.tsx`](src/video/CameraFeed.tsx) | Line camera: the clip kept in step with the line, the window on the tracked part, the overlay computed from its pixels |
+| [`src/video/MethodViews.tsx`](src/video/MethodViews.tsx) | The instruments of the methods that are not cameras: run chart, spectrogram, sampled belt, unchecked belt |
 | [`src/video/StationTwin.tsx`](src/video/StationTwin.tsx), [`scenes.ts`](src/video/scenes.ts) | 3D station model and its work surface |
-| [`src/pages/`](src/pages) | Ripple, Architecture and Report |
-| [`src/panels/`](src/panels) | Rail, station panel, case file, customer signals |
+| [`src/pages/`](src/pages) | Ripple, Inspection plan, Customers, Architecture and Report |
+| [`src/tour/`](src/tour) | The demo: the steps it plays and what it waits for ([`tour.ts`](src/tour/tour.ts)), and the cards, the line under the picture and the Databricks panel it puts on top of the app ([`Tour.tsx`](src/tour/Tour.tsx)) |
+| [`src/panels/`](src/panels) | Rail, station panel and its method tabs ([`Inspection.tsx`](src/panels/Inspection.tsx)), case file, customer signals |
 | [`src/styles.css`](src/styles.css) | The whole visual language; dark (default) and light are two token blocks at the top, the phone layout is one block at the bottom |
 
 ---

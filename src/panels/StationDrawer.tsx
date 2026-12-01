@@ -1,20 +1,16 @@
-import { Suspense, lazy } from 'react';
 import { EXT_BY_ID, HALL_BY_ID, ORG, STATION_BY_ID, directNeighbors } from '../data/plant';
 import { camId, components, incidentForStation, nodeState, oee, topDefect, useSim } from '../sim/store';
 import { BLAST } from '../sim/ripple';
 import { useUI } from '../sim/ui';
 import { ConfidenceChart } from '../components/ConfidenceChart';
 import { Icon } from '../components/Icon';
-import { CameraFeed } from '../video/CameraFeed';
-import { SensorFeed } from '../video/SensorFeed';
 import { camera } from '../map/camera';
 import { selectStation } from '../map/dynamic';
 import { MACH_LABEL, STATE_LABEL } from '../map/MapUI';
 import { METHOD_BY_ID, isCamera } from '../data/policy';
 import { usePolicy, useThr } from '../sim/policy';
-import { InspectionControls } from '../pages/Policy';
-
-const StationTwin = lazy(() => import('../video/StationTwin'));
+import { Inspection } from './Inspection';
+import { CameraChecks, FlagReview, TrainingData } from './VisionAssist';
 
 export function StationDrawer() {
   const selected = useUI((s) => s.selected);
@@ -29,7 +25,6 @@ function Drawer({ id }: { id: string }) {
   const method = usePolicy((s) => s.plan[id]?.method ?? 'video');
   const m = METHOD_BY_ID[method];
   const incidents = useSim((s) => s.incidents);
-  const media = useUI((s) => s.media);
   const state = nodeState(r);
   const sc = incidentForStation(id, incidents);
   const hall = HALL_BY_ID[def.hall];
@@ -70,24 +65,8 @@ function Drawer({ id }: { id: string }) {
       </header>
 
       <div className="dr-scroll">
-        {!solo && <InspectionControls id={id} />}
+        {!solo && <Inspection id={id} />}
         {watched && (<>
-        {cam && (
-        <div className="seg">
-          <button className={media === 'camera' ? 'on' : ''} onClick={() => useUI.getState().setMedia('camera')}><Icon name="camera" /> Line camera</button>
-          <button className={media === 'model' ? 'on' : ''} onClick={() => useUI.getState().setMedia('model')}><Icon name="cube" /> 3D model</button>
-        </div>
-        )}
-        {cam && media === 'camera' ? (
-          <CameraFeed stationId={id} mode={method === 'image' ? 'image' : 'video'} />
-        ) : !cam ? (
-          <SensorFeed stationId={id} method={method} />
-        ) : (
-          <Suspense fallback={<div className="twin"><div className="twin-stage" /></div>}>
-            <StationTwin stationId={id} />
-          </Suspense>
-        )}
-
         <dl className="figs">
           <div className={`lead ${state === 'alert' ? 'bad' : ''}`}>
             <dt>{m.signal[0].toUpperCase() + m.signal.slice(1)}</dt>
@@ -126,6 +105,7 @@ function Drawer({ id }: { id: string }) {
           </header>
           <ConfidenceChart data={r.hist} threshold={thr} forecast={r.forecast} />
         </section>
+        {cam && <FlagReview id={id} />}
         </>)}
 
         <section className="sec">
@@ -221,6 +201,8 @@ function Drawer({ id }: { id: string }) {
           </div>
         </section>
 
+        <CameraChecks id={id} />
+
         <section className="sec">
           <header className="sec-h"><h3>Model in production</h3><span>the design; in this demo the overlay is computed from pixel changes</span></header>
           <dl className="spec">
@@ -239,6 +221,8 @@ function Drawer({ id }: { id: string }) {
             <dt>Writes to</dt><dd className="mono">{ORG.catalog}.vision.inference_events</dd>
           </dl>
         </section>
+
+        <TrainingData id={id} />
         </>)}
       </div>
     </div>

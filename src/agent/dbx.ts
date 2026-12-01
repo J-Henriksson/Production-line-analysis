@@ -27,6 +27,32 @@ export interface QueryResult {
   note?: string;
 }
 
+/** One thing Databricks did for the app: a statement on the warehouse, an AI function, a Genie answer, a row written. */
+export interface DbxCall {
+  at: number;
+  kind: 'warehouse' | 'ai' | 'genie' | 'write';
+  name: string;
+  rows: number;
+  ms: number;
+}
+/** The named queries whose work is done by AI functions rather than plain SQL. */
+const AI_QUERIES = new Set(['feedback_read_one', 'feedback_reply_one']);
+const calls: DbxCall[] = [];
+const watchers = new Set<() => void>();
+function note(c: DbxCall) {
+  calls.push(c);
+  watchers.forEach((fn) => fn());
+}
+/** Every call this visit, oldest first. */
+export const dbxCalls = () => calls;
+/** Hear about each call as it comes back. Returns the way to stop listening. */
+export function onDbxCall(fn: () => void) {
+  watchers.add(fn);
+  return () => {
+    watchers.delete(fn);
+  };
+}
+
 async function post<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const out = await res.json().catch(() => ({}));
@@ -34,11 +60,13 @@ async function post<T>(url: string, body: unknown): Promise<T> {
   return out as T;
 }
 
-/** Runs a named query on the warehouse. */
-export async function runQuery(name: string, params: Record<string, string> = {}): Promise<QueryResult> {
+/** Runs a named query on the warehouse. `quiet` keeps a call made ahead of time out of the record of what was asked for. */
+export async function runQuery(name: string, params: Record<string, string> = {}, quiet = false): Promise<QueryResult> {
   const t0 = performance.now();
   const r = await post<{ sql: string; cols: string[]; rows: (string | number)[][] }>('/api/query', { name, params });
-  return { sql: r.sql, table: { cols: r.cols, rows: r.rows }, via: 'warehouse', ms: Math.round(performance.now() - t0) };
+  const ms = Math.round(performance.now() - t0);
+  if (!quiet) note({ at: Date.now(), kind: AI_QUERIES.has(name) ? 'ai' : 'warehouse', name, rows: r.rows.length, ms });
+  return { sql: r.sql, table: { cols: r.cols, rows: r.rows }, via: 'warehouse', ms };
 }
 
 /**
@@ -58,6 +86,7 @@ export async function verify(query: string | undefined, question: string | undef
   const t0 = performance.now();
   const r = await ask(question, { incident });
   if (r.backend !== 'genie' || !r.sql) throw new Error(reason || 'Genie did not return a query');
+  note({ at: Date.now(), kind: 'genie', name: query ?? 'question', rows: r.table?.rows.length ?? 0, ms: Math.round(performance.now() - t0) });
   return {
     sql: r.sql,
     table: r.table ?? { cols: [], rows: [] },
@@ -75,5 +104,9 @@ export interface Approval {
 }
 
 /** Writes the approved actions to the approvals table, signed by whoever is signed in. */
-export const approveRemote = (incident: string, actions: { label: string; owner: string }[]) =>
-  post<Approval>('/api/approve', { incident, actions });
+export async function approveRemote(incident: string, actions: { label: string; owner: string }[]) {
+  const t0 = performance.now();
+  const a = await post<Approval>('/api/approve', { incident, actions });
+  note({ at: Date.now(), kind: 'write', name: 'approvals', rows: a.rows, ms: Math.round(performance.now() - t0) });
+  return a;
+}

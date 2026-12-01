@@ -5,7 +5,7 @@ import { LEVELS, useUI, type Level } from '../sim/ui';
 import { sek } from '../sim/money';
 import { Icon } from '../components/Icon';
 import { Sparkline } from '../components/Sparkline';
-import { METHOD_BY_ID, TIER_BY_ID } from '../data/policy';
+import { METHOD_BY_ID } from '../data/policy';
 import { methodOf, thrOf, usePolicy } from '../sim/policy';
 import { camera } from './camera';
 
@@ -200,7 +200,7 @@ function Tooltip() {
       </div>
       {!def.machineOnly && (
         <div className="tip-reach">
-          <b>{method.label}</b>{watched && <> · alert below <b className="mono">{thr.toFixed(2)}</b></>} · {TIER_BY_ID[plan.plan[def.id].tier].label.toLowerCase()} station
+          <b>{method.label}</b>{watched && <> · alert below <b className="mono">{thr.toFixed(2)}</b></>}
         </div>
       )}
       {!def.machineOnly && (

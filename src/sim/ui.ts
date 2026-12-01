@@ -6,10 +6,10 @@ export type Level = 'chain' | 'plant' | 'floor' | 'machine';
 export const LEVELS: { id: Level; label: string; hint: string }[] = [
   { id: 'chain', label: 'Supply chain', hint: 'who feeds the plant and who it ships to' },
   { id: 'plant', label: 'Plant', hint: 'halls and what flows between them' },
-  { id: 'floor', label: 'Line', hint: 'stations and conveyors' },
+  { id: 'floor', label: 'Line', hint: 'one hall: every machine with its picture and figures' },
   { id: 'machine', label: 'Machine', hint: 'camera, product and components' },
 ];
-export type Page = 'plant' | 'ripple' | 'plan' | 'architecture' | 'report';
+export type Page = 'plant' | 'ripple' | 'plan' | 'customers' | 'architecture' | 'report';
 /** A phone-sized window: one column, sheets cover the map. */
 export const isNarrow = () => window.matchMedia('(max-width: 760px)').matches;
 
@@ -25,7 +25,7 @@ const savedTheme = (): Theme => {
   }
 };
 
-const PAGES: Page[] = ['plant', 'ripple', 'plan', 'architecture', 'report'];
+const PAGES: Page[] = ['plant', 'ripple', 'plan', 'customers', 'architecture', 'report'];
 export const pageFromHash = (): Page => {
   const h = location.hash.replace(/^#\/?/, '') as Page;
   return PAGES.includes(h) ? h : 'plant';
@@ -42,6 +42,8 @@ interface UIState {
   level: Level;
   focusHall: HallId | null;
   focusStation: string | null; // the machine under the centre of the view at machine level
+  cards: boolean; // zoomed far enough into a hall that each machine shows its card
+  fullCards: boolean; // and far enough that a card has room for the whole sheet
   pins: boolean; // numbered ripple pins on the map
   media: Media;
   theme: Theme;
@@ -53,7 +55,7 @@ interface UIState {
   setAgent: (v: boolean) => void;
   setScenarios: (v: boolean) => void;
   setRailOpen: (v: boolean) => void;
-  setLevel: (l: Level, hall: HallId | null, station?: string | null) => void;
+  setLevel: (l: Level, hall: HallId | null, station?: string | null, cards?: boolean, fullCards?: boolean) => void;
   setPins: (v: boolean) => void;
   setMedia: (m: Media) => void;
   setTheme: (t: Theme) => void;
@@ -71,6 +73,8 @@ export const useUI = create<UIState>((set, get) => ({
   level: 'plant',
   focusHall: null,
   focusStation: null,
+  cards: false,
+  fullCards: false,
   pins: true,
   media: 'camera',
   theme: savedTheme(),
@@ -85,9 +89,9 @@ export const useUI = create<UIState>((set, get) => ({
   setAgent: (v) => set({ agentOpen: v, selected: v ? null : get().selected, supportOpen: v ? false : get().supportOpen }),
   setScenarios: (v) => set({ scenariosOpen: v }),
   setRailOpen: (v) => set({ railOpen: v }),
-  setLevel: (level, focusHall, focusStation = null) => {
+  setLevel: (level, focusHall, focusStation = null, cards = false, fullCards = false) => {
     const s = get();
-    if (s.level !== level || s.focusHall !== focusHall || s.focusStation !== focusStation) set({ level, focusHall, focusStation });
+    if (s.level !== level || s.focusHall !== focusHall || s.focusStation !== focusStation || s.cards !== cards || s.fullCards !== fullCards) set({ level, focusHall, focusStation, cards, fullCards });
   },
   setPins: (pins) => set({ pins }),
   setMedia: (media) => set({ media }),

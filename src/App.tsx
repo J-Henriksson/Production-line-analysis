@@ -3,6 +3,7 @@ import { SCENARIOS } from './data/scenarios';
 import { PlantMap } from './map/PlantMap';
 import { camera } from './map/camera';
 import { Architecture } from './pages/Architecture';
+import { Customers } from './pages/Customers';
 import { Policy } from './pages/Policy';
 import { Report } from './pages/Report';
 import { Ripple } from './pages/Ripple';
@@ -12,7 +13,9 @@ import { Rail } from './panels/Rail';
 import { StationDrawer } from './panels/StationDrawer';
 import { SupportDrawer } from './panels/SupportDrawer';
 import { TopBar } from './panels/TopBar';
+import { prefetchFeedback } from './agent/feedback';
 import { TICK, useSim } from './sim/store';
+import { Tour } from './tour/Tour';
 import { pageFromHash, useUI } from './sim/ui';
 
 export default function App() {
@@ -26,6 +29,12 @@ export default function App() {
   useEffect(() => {
     const id = setInterval(() => useSim.getState().tick(), TICK * 1000);
     return () => clearInterval(id);
+  }, []);
+
+  // on Databricks, read the customer feedback ahead of time: the Customers tab then opens with it there
+  useEffect(() => {
+    const t = setTimeout(prefetchFeedback, 1200);
+    return () => clearTimeout(t);
   }, []);
 
   // ?case=seal starts that incident and opens its case file once it has had time to spread
@@ -96,9 +105,11 @@ export default function App() {
       </div>
       {page === 'ripple' && <Ripple />}
       {page === 'plan' && <Policy />}
+      {page === 'customers' && <Customers />}
       {page === 'architecture' && <Architecture />}
       {page === 'report' && <Report />}
       <CaseFile />
+      <Tour />
     </div>
   );
 }

@@ -61,9 +61,6 @@ export function Report() {
       <header className="pg-head">
         <div className="pg-title">
           <h1>Report</h1>
-          <p>
-            The shift on paper: where the plant stands, each incident with its route, its cost and its evidence, and the actions waiting for a signature. The pages below are the file.
-          </p>
         </div>
         <div className="rp-ctl">
           {rep && <span className="rep-asof mono">as of {fmtClock(rep.d.at)}</span>}
@@ -110,7 +107,6 @@ export function Report() {
                 <div><dt>Reading taken</dt><dd>{when.getDate()} {MONTHS[when.getMonth()]} {when.getFullYear()}, {fmtClock(rep.d.at)}</dd></div>
                 <div><dt>Number</dt><dd className="mono">{rep.d.no}</dd></div>
               </dl>
-              <p className="rs-lead">The text in the PDF is real text, so it can be searched and copied. Refresh takes a new reading; the report does not change under you while you read it.</p>
             </section>
           </aside>
         )}

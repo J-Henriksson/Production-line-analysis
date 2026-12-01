@@ -2,7 +2,6 @@
 //
 // A quality department already writes this down as a control plan: per process step, the method of
 // inspection and the limit that triggers a reaction. Here it is live. Each station has
-//   tier       how much it matters (sets the default limit)
 //   method     what watches the product: a video model, an image model, a sensor rule, ...
 //   threshold  the confidence below which the station raises an alert
 // A method only sees some flaws. That is what makes the plan matter: take the camera off the seal
@@ -11,26 +10,21 @@
 import { DOWNSTREAM, STATIONS, STATION_BY_ID, type Equip, type StationDef } from './plant';
 import type { Effect, LadderRung, Scenario } from './scenarios';
 
-export type Tier = 'critical' | 'standard' | 'low';
 export type Method = 'video' | 'image' | 'sensor' | 'acoustic' | 'manual' | 'none';
 
 export interface StationPolicy {
-  tier: Tier;
   method: Method;
   threshold: number;
 }
 export type Plan = Record<string, StationPolicy>;
 
-export const TIERS: { id: Tier; label: string; threshold: number; hint: string }[] = [
-  { id: 'critical', label: 'Critical', threshold: 0.9, hint: 'A flaw here is expensive or reaches the customer. Alert early.' },
-  { id: 'standard', label: 'Standard', threshold: 0.8, hint: 'The usual limit.' },
-  { id: 'low', label: 'Low', threshold: 0.7, hint: 'Cheap to fix downstream. Alert only on a clear drop.' },
-];
-export const TIER_BY_ID = Object.fromEntries(TIERS.map((t) => [t.id, t])) as Record<Tier, (typeof TIERS)[number]>;
+/** The standard alert limit. Every station starts here; each can be set on its own. */
+export const DEFAULT_THRESHOLD = 0.8;
 
 export interface MethodDef {
   id: Method;
   label: string;
+  tab: string; // one word, for the picker on the station sheet
   short: string; // three letters for the map
   sees: string;
   misses: string;
@@ -39,12 +33,12 @@ export interface MethodDef {
 }
 
 export const METHODS: MethodDef[] = [
-  { id: 'video', label: 'Video model', short: 'VID', sees: 'Motion and process defects: a seal going in off-axis as the press comes down, chatter, a placement drifting', misses: '—', signal: 'video model confidence', cost: 60_000 },
-  { id: 'image', label: 'Image model', short: 'IMG', sees: 'Static surface and geometry on the finished part: porosity, scratches, coating, labels', misses: 'Anything that only shows in motion', signal: 'image model confidence', cost: 25_000 },
-  { id: 'sensor', label: 'Sensor rule', short: 'SNS', sees: 'One measured value against its limits: weight, laser dimension, hardness, torque, leak rate', misses: 'Anything outside that one value', signal: 'in-spec score', cost: 8_000 },
-  { id: 'acoustic', label: 'Acoustic model', short: 'AUD', sees: 'Bearing noise, chatter, cavitation, loose fits', misses: 'Visual defects', signal: 'acoustic model confidence', cost: 15_000 },
-  { id: 'manual', label: 'Manual sampling', short: 'MAN', sees: 'What the inspector checks, on about 1 unit in 20', misses: 'The units between samples', signal: 'sampled pass rate', cost: 30_000 },
-  { id: 'none', label: 'Not inspected', short: '—', sees: 'Nothing', misses: 'Everything: the next station downstream has to catch it', signal: 'not inspected', cost: 0 },
+  { id: 'video', label: 'Video model', tab: 'Video', short: 'VID', sees: 'Motion and process defects: a seal going in off-axis as the press comes down, chatter, a placement drifting', misses: '—', signal: 'video model confidence', cost: 60_000 },
+  { id: 'image', label: 'Image model', tab: 'Image', short: 'IMG', sees: 'Static surface and geometry on the finished part: porosity, scratches, coating, labels', misses: 'Anything that only shows in motion', signal: 'image model confidence', cost: 25_000 },
+  { id: 'sensor', label: 'Sensor rule', tab: 'Sensor', short: 'SNS', sees: 'One measured value against its limits: weight, laser dimension, hardness, torque, leak rate', misses: 'Anything outside that one value', signal: 'in-spec score', cost: 8_000 },
+  { id: 'acoustic', label: 'Acoustic model', tab: 'Acoustic', short: 'AUD', sees: 'Bearing noise, chatter, cavitation, loose fits', misses: 'Visual defects', signal: 'acoustic model confidence', cost: 15_000 },
+  { id: 'manual', label: 'Manual sampling', tab: 'Manual', short: 'MAN', sees: 'What the inspector checks, on about 1 unit in 20', misses: 'The units between samples', signal: 'sampled pass rate', cost: 30_000 },
+  { id: 'none', label: 'Not inspected', tab: 'None', short: '—', sees: 'Nothing', misses: 'Everything: the next station downstream has to catch it', signal: 'not inspected', cost: 0 },
 ];
 export const METHOD_BY_ID = Object.fromEntries(METHODS.map((m) => [m.id, m])) as Record<Method, MethodDef>;
 export const isCamera = (m: Method) => m === 'video' || m === 'image';
@@ -97,11 +91,9 @@ const METHOD_OVERRIDE: Record<string, Method> = {
   A3: 'sensor', // seal hardness: a durometer reading
   E3: 'acoustic', // vibration and noise test
 };
-const LOW_TIER = new Set(['A1', 'A5', 'F1', 'F2', 'F3', 'F4']);
 
 export function defaultPolicy(def: StationDef): StationPolicy {
-  const tier: Tier = LOW_TIER.has(def.id) ? 'low' : 'standard';
-  return { tier, method: def.machineOnly ? 'none' : METHOD_OVERRIDE[def.id] ?? DEFAULT_METHOD[def.equip], threshold: TIER_BY_ID[tier].threshold };
+  return { method: def.machineOnly ? 'none' : METHOD_OVERRIDE[def.id] ?? DEFAULT_METHOD[def.equip], threshold: DEFAULT_THRESHOLD };
 }
 export const defaultPlan = (): Plan => Object.fromEntries(STATIONS.map((s) => [s.id, defaultPolicy(s)]));
 
@@ -232,30 +224,24 @@ export function savedPerYear(def: StationDef, m: Method, a: Assumptions) {
 
 export interface Suggestion {
   method: Method;
-  tier: Tier;
   net: number; // SEK per year, after the method's cost
 }
 
-/** The method with the best saving after cost, and a tier from how much is at stake. */
+/** The method with the best saving after cost. */
 export function suggest(def: StationDef, a: Assumptions): Suggestion {
-  if (def.machineOnly) return { method: 'none', tier: 'standard', net: 0 };
-  let best: Suggestion = { method: 'none', tier: 'low', net: 0 };
+  let best: Suggestion = { method: 'none', net: 0 };
+  if (def.machineOnly) return best;
   for (const m of METHODS) {
     if (m.id === 'none') continue;
     const net = savedPerYear(def, m.id, a) - a.costs[m.id];
-    if (net > best.net) best = { method: m.id, tier: 'low', net };
+    if (net > best.net) best = { method: m.id, net };
   }
-  best.tier = best.net >= 150_000 ? 'critical' : best.net >= 20_000 ? 'standard' : 'low';
   return best;
 }
 
-export function suggestedPlan(a: Assumptions): Plan {
-  return Object.fromEntries(
-    STATIONS.map((s) => {
-      const g = suggest(s, a);
-      return [s.id, { tier: g.tier, method: g.method, threshold: TIER_BY_ID[g.tier].threshold }];
-    }),
-  );
+/** The suggested method for every station. Alert limits stay as they are set in `current`. */
+export function suggestedPlan(a: Assumptions, current: Plan = {}): Plan {
+  return Object.fromEntries(STATIONS.map((s) => [s.id, { method: suggest(s, a).method, threshold: current[s.id]?.threshold ?? DEFAULT_THRESHOLD }]));
 }
 
 export interface PlanTotals {

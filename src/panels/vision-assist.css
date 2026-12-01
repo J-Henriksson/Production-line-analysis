@@ -1,0 +1,55 @@
+/* Vision assist on a station's sheet (VisionAssist.tsx): flagged-part review, camera checks,
+   training data. Kept beside its component, apart from styles.css. */
+
+.va-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; padding: 10px; border: 1px solid var(--rule); background: var(--paper); }
+.va-shots { display: flex; gap: 8px; }
+.va-shots figure { width: 126px; margin: 0; }
+.va-pic { position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: var(--equip); outline: 1px solid var(--rule); }
+.va-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.va-shots .flag .va-pic { outline-color: var(--red); }
+.va-spot { position: absolute; border: 1.5px solid var(--red); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4); }
+.va-shots figcaption { display: flex; flex-direction: column; gap: 1px; margin-top: 6px; font-size: 10.5px; color: var(--ink-3); }
+.va-shots figcaption b { font-size: 11px; font-weight: 600; color: var(--ink); }
+.va-say { display: flex; flex-direction: column; min-width: 0; }
+.va-who { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
+.va-who span { font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--ink-3); white-space: nowrap; }
+.va-say p { min-height: 96px; margin: 6px 0 8px; font-size: 12.5px; line-height: 1.5; color: var(--ink); }
+.va-say p.wait { color: var(--ink-3); }
+.va-caret { display: inline-block; width: 6px; height: 12px; margin-left: 2px; vertical-align: -1px; background: currentColor; animation: va-blink 0.9s steps(2) infinite; }
+@keyframes va-blink { 50% { opacity: 0; } }
+.va-kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin-top: auto; padding-top: 7px; border-top: 1px solid var(--rule-2); font-size: 11.5px; }
+.va-kv dt { color: var(--ink-3); }
+.va-kv dd.bad { color: var(--red); font-weight: 600; }
+.va-act { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.va-act select { height: 24px; padding: 0 4px; border: 1px solid var(--rule); border-radius: 2px; background: var(--paper); color: var(--ink); font: inherit; font-size: 11.5px; }
+.va-act select:focus { outline: 1.5px solid var(--ink); outline-offset: -1px; }
+.va-count { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+.va-count b { color: var(--ink); font-weight: 600; }
+.va-saved { margin-top: 9px; padding-left: 9px; border-left: 2px solid var(--green); font-size: 11.5px; line-height: 1.45; color: var(--ink-2); }
+.va-saved b { color: var(--ink); font-weight: 600; }
+.va-none { font-size: 12px; color: var(--ink-3); }
+
+.va-chks, .va-rows { border-top: 1px solid var(--ink); }
+.va-chk { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--rule-2); font-size: 12px; }
+.va-chk b { display: block; font-weight: 650; }
+.va-chk small { display: block; margin-top: 1px; font-size: 10.5px; color: var(--ink-3); }
+.va-chk-w span { color: var(--ink-2); }
+.va-chk-v { text-align: right; font-size: 13px; white-space: nowrap; }
+.va-chk.off, .va-chk.off .va-chk-w span { color: var(--ink-3); }
+.va-chk.off b { font-weight: 500; }
+.va-chk.bad .va-chk-v { color: var(--red); font-weight: 600; }
+.va-chk.bad .va-chk-w small { color: var(--red); }
+
+.va-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--rule-2); font-size: 12px; line-height: 1.5; color: var(--ink-2); }
+.va-row dt { color: var(--ink-3); }
+.va-row b { color: var(--ink); font-weight: 650; }
+.va-prog { display: flex; align-items: center; gap: 10px; margin-bottom: 3px; color: var(--ink-2); }
+.va-prog .bar { flex: 0 1 120px; }
+.va-prog .bar div { background: var(--green); }
+.va-row .btn { margin-top: 7px; }
+
+@media (max-width: 760px) {
+  .va-card { grid-template-columns: minmax(0, 1fr); }
+  .va-shots figure { width: auto; flex: 1; }
+  .va-act { flex-wrap: wrap; }
+}

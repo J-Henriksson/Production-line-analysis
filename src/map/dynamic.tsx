@@ -17,8 +17,10 @@ import { atRisk, isHit, pathBetween, stepFrom, stepStates, type StepState } from
 import { sek } from '../sim/money';
 import { isNarrow, useUI } from '../sim/ui';
 import { camera } from './camera';
-import { METHOD_BY_ID, type Method } from '../data/policy';
+import { METHOD_BY_ID, isCamera, type Method } from '../data/policy';
+import { MethodChart } from '../video/MethodViews';
 import { usePolicy } from '../sim/policy';
+import { PITCH } from '../sim/line';
 
 export const DRAWER_W = 560;
 
@@ -76,9 +78,9 @@ export function selectStation(id: string) {
 }
 
 /** A group whose inner units are screen pixels, anchored at a world point. */
-export function Scr({ x, y, className, children, onClick, sheet }: { x: number; y: number; className?: string; children: ReactNode; onClick?: (e: React.MouseEvent) => void; sheet?: boolean }) {
+export function Scr({ x, y, className, children, onClick, sheet, card }: { x: number; y: number; className?: string; children: ReactNode; onClick?: (e: React.MouseEvent) => void; sheet?: boolean; card?: boolean }) {
   return (
-    <g className={`scr ${className ?? ''}`} style={{ transform: `translate(${x}px, ${y}px) scale(var(${sheet ? '--mk' : '--ik'}))` }} onClick={onClick}>
+    <g className={`scr ${className ?? ''}`} style={{ transform: `translate(${x}px, ${y}px) scale(var(${card ? '--ck' : sheet ? '--mk' : '--ik'}))` }} onClick={onClick}>
       {children}
     </g>
   );
@@ -164,12 +166,6 @@ interface EdgeProps {
   w: number; // line weight in pixels: what a part is worth on this stretch
   uph: number; // parts per hour this belt carries
 }
-
-/**
- * Parts ride one station apart on every belt, so a belt's speed is its throughput times this
- * spacing: a part takes one machine cycle to reach the next machine.
- */
-const PITCH = 170;
 
 /** Pixels a part between halls stands proud of its line, however far out the drawing is zoomed. */
 const PART_MARGIN = 3.5;
@@ -364,7 +360,7 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
           <text x={36} y={21.5} textAnchor="middle">{forecast} min</text>
         </Scr>
       )}
-      <Scr x={x + lx} y={y + ly} className="stn-label lv-line">
+      <Scr x={x + lx} y={y + ly} className="stn-label lv-label">
         <text y={dy} textAnchor={anchor} className="n">{def.name}</text>
         <text y={dy + 13} textAnchor={anchor} className="m">
           {!def.machineOnly && <tspan className="k">{METHOD_BY_ID[method].short}</tspan>}
@@ -402,13 +398,16 @@ export function StationsLayer() {
 }
 
 // ---------------------------------------------------------------------------
-// Machine altitude: above the line, what the camera sees of the product.
-// Below the line, how the machine itself is running.
+// Each machine's card. Above the line, what watches the product and what it says;
+// below the line, how the machine itself is running. Zoomed into a hall every
+// machine carries one, with the headline figures; closer in it is the full sheet.
 // ---------------------------------------------------------------------------
 
 export const camRect = (x: number, y: number) => ({ x: x - CELL.w / 2 + 4, y: y - CELL.h / 2 + 4, w: 85.33, h: 48 });
 
-const MachineCell = memo(function MachineCell({ def, r, defect }: { def: StationDef; r: StationRT; defect: string }) {
+const STATE_WORD: Record<NodeState, string> = { ok: 'ok', warn: 'degrading', alert: 'flaw', risk: 'suspect' };
+
+const MachineCell = memo(function MachineCell({ def, r, defect, method, full }: { def: StationDef; r: StationRT; defect: string; method: Method; full: boolean }) {
   const p = worldPos(def.id);
   const x0 = p.x - CELL.w / 2 + 2;
   const top = p.y - CELL.h / 2 + 2;
@@ -420,63 +419,107 @@ const MachineCell = memo(function MachineCell({ def, r, defect }: { def: Station
   const feed = FEEDS[def.id];
   const rate = (r.defects / Math.max(1, r.inspected)) * 100;
   const svc = SERVICES.find((s) => s.from === def.id);
+  const blind = !def.machineOnly && method === 'none';
+  const worst = comps.reduce((a, c) => (c.sev > a.sev ? c : a), comps[0]);
+  const open = (e: React.MouseEvent) => {
+    if (camera.wasDrag()) return;
+    e.stopPropagation();
+    selectStation(def.id);
+  };
   return (
-    <g className={`mcell st-${state} m-${r.mstatus}`}>
-      <Scr sheet x={x0} y={top} className="mc-title">
-        <text y={-6}>{def.name}<tspan dx={8} className="mc-code">{def.code}</tspan></text>
+    <g className={`mcell st-${state} m-${r.mstatus} ${full ? 'full' : 'mini'} ${blind ? 'blind' : ''}`} onClick={open}>
+      <Scr sheet={full} card={!full} x={x0} y={top} className="mc-title">
+        <text y={full ? -6 : -4}>{def.name}{full && <tspan dx={8} className="mc-code">{def.code}</tspan>}</text>
       </Scr>
       <rect x={x0} y={top} width={CELL.w - 4} height={52} className="mc-panel" />
       <rect x={x0} y={bot} width={CELL.w - 4} height={52} className="mc-panel" />
       {def.machineOnly ? (
-        <Scr sheet x={x0 + 4} y={top + 2} className="mc-prod">
-          <text y={12} className="mc-l">Utility</text>
-          <text y={36} className="mc-big">{def.supplies}</text>
-          <text y={51} className="mc-cap">no product of its own</text>
-          {svc && <text y={70} className="mc-cap">{serviceUsers(svc).length} machines in Hall {svc.hall} draw on it</text>}
-        </Scr>
+        full ? (
+          <Scr sheet x={x0 + 4} y={top + 2} className="mc-prod">
+            <text y={12} className="mc-l">Utility</text>
+            <text y={36} className="mc-big">{def.supplies}</text>
+            <text y={51} className="mc-cap">no product of its own</text>
+            {svc && <text y={70} className="mc-cap">{serviceUsers(svc).length} machines in Hall {svc.hall} draw on it</text>}
+          </Scr>
+        ) : (
+          <Scr card x={x0 + 4} y={top + 2} className="mc-prod">
+            <text y={19} className="mc-big">{def.supplies}</text>
+            <text y={33} className="mc-cap">utility, no product of its own</text>
+            {svc && <text y={46} className="mc-cap">{serviceUsers(svc).length} machines in Hall {svc.hall} draw on it</text>}
+          </Scr>
+        )
       ) : (
         <>
-          {feed && (
-            <image
-              href={feedUrl(feed.key, 'jpg')} x={feed.flip ? -cr.x - cr.w : cr.x} y={cr.y} width={cr.w} height={cr.h}
-              preserveAspectRatio="xMidYMid slice" transform={feed.flip ? 'scale(-1,1)' : undefined} className="mc-still"
-            />
+          {/* what watches the product: the camera's picture, or the instrument of its method */}
+          {isCamera(method) ? (
+            feed && (
+              <image
+                href={feedUrl(feed.key, 'jpg')} x={feed.flip ? -cr.x - cr.w : cr.x} y={cr.y} width={cr.w} height={cr.h}
+                preserveAspectRatio="xMidYMid slice" transform={feed.flip ? 'scale(-1,1)' : undefined} className="mc-still"
+              />
+            )
+          ) : (
+            <MethodChart id={def.id} method={method} frame={cr} />
           )}
           <rect x={cr.x} y={cr.y} width={cr.w} height={cr.h} className="mc-cam" />
-          <Scr sheet x={cr.x + cr.w + 4} y={top + 2} className="mc-prod">
-            <text y={12} className="mc-l">Product<tspan dx={8} className="mc-worth">SEK {sek(def.value)} each</tspan></text>
-            <text y={36} className="mc-big">{r.conf.toFixed(3)}</text>
-            <text y={51} className="mc-cap">quality confidence</text>
-            <text y={70} className="mc-cls">{state === 'alert' || state === 'warn' ? defect : def.classes[0]}</text>
-            <text y={85} className="mc-cap">{rate.toFixed(1)} % defects today</text>
-            <text y={101} className="mc-money">SEK {sek(r.lost)} lost here today</text>
-          </Scr>
+          {full ? (
+            <Scr sheet x={cr.x + cr.w + 4} y={top + 2} className="mc-prod">
+              <text y={12} className="mc-l">Product<tspan dx={8} className="mc-worth">SEK {sek(def.value)} each</tspan></text>
+              <text y={36} className="mc-big">{blind ? '—' : r.conf.toFixed(3)}</text>
+              <text y={51} className="mc-cap">{blind ? 'not inspected here' : METHOD_BY_ID[method].signal}</text>
+              {!blind && <text y={70} className="mc-cls">{state === 'alert' || state === 'warn' ? defect : def.classes[0]}</text>}
+              {!blind && <text y={85} className="mc-cap">{rate.toFixed(1)} % defects today</text>}
+              <text y={101} className="mc-money">SEK {sek(r.lost)} lost here today</text>
+            </Scr>
+          ) : (
+            <Scr card x={cr.x + cr.w + 5} y={top + 2} className="mc-prod">
+              <text y={19} className="mc-big">{blind ? '—' : r.conf.toFixed(3)}</text>
+              <text y={33} className="mc-cls">{blind ? 'unchecked' : STATE_WORD[state]}</text>
+              <text y={46} className="mc-cap">{METHOD_BY_ID[method].tab.toLowerCase()}{blind ? '' : ` · ${rate.toFixed(1)} %`}</text>
+            </Scr>
+          )}
         </>
       )}
-      <Scr sheet x={x0 + 4} y={bot + 2} className="mc-mach">
-        <text y={12} className="mc-l">Machine</text>
-        <text x={64} y={12} className="mc-h">health {pct(r.health)} %<tspan dx={10} className="mc-o">OEE {pct(o.oee)} %</tspan></text>
-      </Scr>
-      {comps.map((c, i) => (
-        <Scr sheet key={c.key} x={x0 + 4 + (i % 2) * 78} y={bot + 14 + Math.floor(i / 2) * 18} className={`mc-comp ${c.sev > 0.55 ? 'bad' : c.sev > 0.28 ? 'watch' : ''}`}>
-          <text y={9} className="cn">{c.name}</text>
-          <text y={23} className="cv">{c.value.toFixed(c.dp)} <tspan className="cu">{c.unit}</tspan></text>
+      {full ? (
+        <>
+          <Scr sheet x={x0 + 4} y={bot + 2} className="mc-mach">
+            <text y={12} className="mc-l">Machine</text>
+            <text x={64} y={12} className="mc-h">health {pct(r.health)} %<tspan dx={10} className="mc-o">OEE {pct(o.oee)} %</tspan></text>
+          </Scr>
+          {comps.map((c, i) => (
+            <Scr sheet key={c.key} x={x0 + 4 + (i % 2) * 78} y={bot + 14 + Math.floor(i / 2) * 18} className={`mc-comp ${c.sev > 0.55 ? 'bad' : c.sev > 0.28 ? 'watch' : ''}`}>
+              <text y={9} className="cn">{c.name}</text>
+              <text y={23} className="cv">{c.value.toFixed(c.dp)} <tspan className="cu">{c.unit}</tspan></text>
+            </Scr>
+          ))}
+        </>
+      ) : (
+        <Scr card x={x0 + 4} y={bot + 2} className={`mc-mach mc-comp ${worst.sev > 0.55 ? 'bad' : worst.sev > 0.28 ? 'watch' : ''}`}>
+          <text y={13} className="mc-h">health {pct(r.health)} %<tspan dx={9} className="mc-o">OEE {pct(o.oee)} %</tspan></text>
+          <text y={28} className="cn">{worst.name}</text>
+          <text x={148} y={28} textAnchor="end" className="cv">{worst.value.toFixed(worst.dp)} <tspan className="cu">{worst.unit}</tspan></text>
+          <text y={43} className="mc-money">SEK {sek(r.lost)} lost today</text>
         </Scr>
-      ))}
+      )}
     </g>
   );
 });
 
 export function MachineLayer() {
-  const level = useUI((s) => s.level);
-  const hall = useUI((s) => s.focusHall);
+  const cards = useUI((s) => s.cards);
+  const full = useUI((s) => s.fullCards);
   const st = useSim((s) => s.st);
   const incidents = useSim((s) => s.incidents);
-  if (level !== 'machine' || !hall) return null;
+  const plan = usePolicy((s) => s.plan);
+  if (!cards) return null;
   return (
     <g className="machine-layer">
-      {STATIONS.filter((s) => s.hall === hall).map((def) => (
-        <MachineCell key={def.id} def={def} r={st[def.id]} defect={topDefect(def.id, incidents)} />
+      {HALLS.map((h) => (
+        <g key={h.id} className="hall-group" data-hall={h.id}>
+          {STATIONS.filter((s) => s.hall === h.id).map((def) => (
+            <MachineCell key={def.id} def={def} r={st[def.id]} defect={topDefect(def.id, incidents)} method={plan[def.id]?.method ?? 'video'} full={full} />
+          ))}
+        </g>
       ))}
     </g>
   );
