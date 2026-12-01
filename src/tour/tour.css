@@ -1,6 +1,6 @@
 /* The demo's own layer: two cards that open it, one that closes it, and the line under the picture. */
 
-.scen-demo { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 2px 0 12px; margin-bottom: 12px; border-bottom: 1px solid var(--ink); }
+.scen-demo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 2px 0 12px; margin-bottom: 12px; border-bottom: 1px solid var(--ink); }
 
 .tour-card { position: fixed; inset: 0; z-index: 130; background: var(--ground); display: grid; align-content: center; justify-items: start; padding: 0 max(8vw, 40px) 14vh; animation: tour-in 0.5s ease both; }
 @keyframes tour-in { from { opacity: 0; } }
