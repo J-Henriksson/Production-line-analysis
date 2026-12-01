@@ -9,6 +9,39 @@ export interface Cam {
 
 type Rect = { x: number; y: number; w: number; h: number };
 
+/**
+ * How a group of the drawing follows the zoom. The drawing itself is never scaled as a whole: its
+ * root stays at one screen pixel per unit, so nothing with lettering in it ever changes scale.
+ *   world   drawn in plant units: scaled by the zoom
+ *   label   drawn in screen pixels at a plant position: only moved
+ *   sheet   a machine's full sheet: moved, and its type grows with the sheet, from 1x to 1.7x
+ *   card    a machine's card in a hall overview: moved, type from 0.8x to 1.6x
+ *   marker  a station's mark: moved, and kept between 6 and 15 px
+ */
+export type Placing = 'world' | 'label' | 'sheet' | 'card' | 'marker';
+
+/**
+ * What a group fades with. Four altitudes, one drawing: supply chain, plant, line, machine, each
+ * cross-fading into the next as the zoom passes it.
+ *   plant    captions that belong to the whole-plant view
+ *   line     what is lettered at line level and gone at machine level
+ *   label    station names, which stand in until each machine carries its card
+ *   nochain  everything inside the fence, gone at supply-chain level
+ *   chain    suppliers and customers beyond the fence
+ *   cards    a card on every machine
+ *   fine     the 5 m grid
+ *   equip    equipment footprints: faint from afar, full at line level
+ */
+export type Fade = 'plant' | 'line' | 'label' | 'nochain' | 'chain' | 'cards' | 'fine' | 'equip';
+const FADES: Fade[] = ['plant', 'line', 'label', 'nochain', 'chain', 'cards', 'fine', 'equip'];
+const perFade = <T,>(make: (kind: Fade) => T) => Object.fromEntries(FADES.map((k) => [k, make(k)])) as Record<Fade, T>;
+interface Placed {
+  el: SVGElement;
+  x: number;
+  y: number;
+  kind: Placing;
+}
+
 /** Zoom from which a machine's card carries its full sheet. Below it the card shows the headline figures only. */
 const SHEET_K = 2.2;
 
@@ -34,10 +67,23 @@ class CameraController {
   private lastDragAt = 0;
   private ro: ResizeObserver | null = null;
   private fitted = false;
+  private placed = new Set<Placed>();
+  private ikScopes = new Set<SVGElement>();
+  private fadeEls = perFade(() => new Set<SVGElement>());
+  private fadeAt = perFade(() => ''); // the opacity each kind was last written with
+  private putK = NaN; // the zoom the placed groups were last written for
+  private queued = 0; // a frame in which the view will be applied
+  // the scales of the moment, as the placed groups take them
+  private sWorld = 'scale(1)';
+  private sSheet = 1;
+  private sCard = 1;
+  private sMark = 1;
 
   attach(host: HTMLElement, svg: SVGSVGElement) {
     this.host = host;
     this.svg = svg;
+    this.fadeAt = perFade(() => '');
+    this.putK = NaN;
     this.ro = new ResizeObserver(() => {
       const r = host.getBoundingClientRect();
       const first = !this.fitted;
@@ -57,6 +103,8 @@ class CameraController {
     window.addEventListener('pointercancel', this.onUp);
     return () => {
       this.ro?.disconnect();
+      cancelAnimationFrame(this.queued);
+      this.queued = 0;
       host.removeEventListener('wheel', this.onWheel);
       host.removeEventListener('pointerdown', this.onDown);
       window.removeEventListener('pointermove', this.onMove);
@@ -71,6 +119,86 @@ class CameraController {
     return () => {
       this.listeners.delete(fn);
     };
+  }
+
+  /**
+   * Put a group of the drawing where the zoom has it, and keep it there as the view moves.
+   * Returns what takes it off the list again, so it can be handed to React as a ref.
+   */
+  place(el: SVGElement, x: number, y: number, kind: Placing) {
+    const p: Placed = { el, x, y, kind };
+    this.placed.add(p);
+    if (Number.isNaN(this.putK)) this.tune();
+    this.put(p, this.cam.k);
+    return () => {
+      this.placed.delete(p);
+    };
+  }
+
+  /** Ref for a group drawn in plant units. */
+  world = (el: SVGElement | null) => (el ? this.place(el, 0, 0, 'world') : undefined);
+
+  /** Ref for a group whose stylesheet needs the zoom itself (--ik, screen pixels per plant unit, inverted). */
+  ikScope = (el: SVGElement | null) => {
+    if (!el) return undefined;
+    this.ikScopes.add(el);
+    el.style.setProperty('--ik', (1 / this.cam.k).toFixed(3));
+    return () => {
+      this.ikScopes.delete(el);
+    };
+  };
+
+  private tune() {
+    const k = this.cam.k;
+    this.sWorld = `scale(${k})`;
+    this.sSheet = +Math.max(1, Math.min(1.7, k / 2.2)).toFixed(3);
+    this.sCard = +Math.max(0.8, Math.min(1.6, k)).toFixed(3);
+    this.sMark = +(Math.max(Math.min(6, 34 * k), Math.min(15, 13 * k * 0.42)) / 13).toFixed(4);
+  }
+
+  private put(p: Placed, k: number) {
+    if (p.kind === 'world') {
+      p.el.style.transform = this.sWorld;
+      return;
+    }
+    const at = `translate(${(p.x * k).toFixed(2)}px,${(p.y * k).toFixed(2)}px)`;
+    p.el.style.transform = p.kind === 'label' ? at : `${at} scale(${p.kind === 'sheet' ? this.sSheet : p.kind === 'card' ? this.sCard : this.sMark})`;
+  }
+
+  /** Refs, one per kind, for a group that fades with the altitude. */
+  fades = perFade((kind) => (el: SVGElement | null) => {
+    if (!el) return undefined;
+    this.fadeEls[kind].add(el);
+    el.style.opacity = this.fadeAt[kind] || this.opacities()[kind];
+    return () => {
+      this.fadeEls[kind].delete(el);
+    };
+  });
+
+  private opacities(): Record<Fade, string> {
+    const b = this.bands;
+    const lod = b.line;
+    const fenced = 1 - b.chain;
+    const f = (v: number) => v.toFixed(2);
+    return {
+      plant: f((1 - lod) * fenced),
+      line: f(lod * (1 - b.machine)),
+      label: f(lod * (1 - b.cards)),
+      nochain: f(fenced),
+      chain: f(b.chain),
+      cards: f(b.cards),
+      fine: f(lod * 0.45),
+      equip: f((0.5 + lod * 0.5) * fenced),
+    };
+  }
+
+  /** Apply the view in the next frame. Wheels and pointers report many times a frame; the drawing moves once. */
+  private schedule() {
+    if (this.queued) return;
+    this.queued = requestAnimationFrame(() => {
+      this.queued = 0;
+      this.apply();
+    });
   }
 
   /** A phone-sized view: less margin, and fits that favour legibility over showing everything. */
@@ -124,28 +252,26 @@ class CameraController {
   apply() {
     if (!this.svg || !this.host) return;
     const vb = this.viewBox();
-    this.svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+    const k = this.cam.k;
+    // The root only ever slides: one unit of it is one screen pixel at every zoom. Scaling it would
+    // have the browser set every piece of lettering in the drawing again, on every frame of a zoom.
+    this.svg.setAttribute('viewBox', `${(vb.x * k).toFixed(2)} ${(vb.y * k).toFixed(2)} ${this.W} ${this.H}`);
+    if (k !== this.putK) {
+      this.putK = k;
+      this.tune();
+      for (const p of this.placed) this.put(p, k);
+      const ik = (1 / k).toFixed(3);
+      for (const el of this.ikScopes) el.style.setProperty('--ik', ik);
+    }
     const b = this.bands;
     const lod = b.line;
-    const st = this.host.style;
-    st.setProperty('--lod', lod.toFixed(3));
-    st.setProperty('--ilod', (1 - lod).toFixed(3));
-    st.setProperty('--l0', b.chain.toFixed(3));
-    st.setProperty('--nl0', (1 - b.chain).toFixed(3));
-    st.setProperty('--l1', b.plant.toFixed(3));
-    st.setProperty('--l2', b.cards.toFixed(3));
-    st.setProperty('--nl2', (1 - b.cards).toFixed(3));
-    st.setProperty('--l3', b.machine.toFixed(3));
-    st.setProperty('--nl3', (1 - b.machine).toFixed(3));
-    const k = this.cam.k;
-    st.setProperty('--k', k.toFixed(3));
-    // --ik turns a group into screen pixels; --ms keeps station markers between 6 and 15 px
-    st.setProperty('--ik', (1 / k).toFixed(4));
-    // machine sheets: type grows with the sheet, from 1x to 1.7x
-    st.setProperty('--mk', (Math.max(1, Math.min(1.7, k / 2.2)) / k).toFixed(4));
-    // machine cards in a hall overview: type that grows with the card, from 0.8x to 1.6x
-    st.setProperty('--ck', (Math.max(0.8, Math.min(1.6, k)) / k).toFixed(4));
-    st.setProperty('--ms', (Math.max(Math.min(6, 34 * k), Math.min(15, 13 * k * 0.42)) / (13 * k)).toFixed(3));
+    // what fades with the altitude: written to those groups alone, and only while a fade is under way
+    const o = this.opacities();
+    for (const kind of FADES) {
+      if (o[kind] === this.fadeAt[kind]) continue;
+      this.fadeAt[kind] = o[kind];
+      for (const el of this.fadeEls[kind]) el.style.opacity = o[kind];
+    }
     const level = b.machine > 0.5 ? 'machine' : lod > 0.5 ? 'floor' : b.chain > 0.5 ? 'chain' : 'plant';
     const cl = this.svg.classList;
     cl.toggle('tight', k < 0.5); // halls too narrow for their full names
@@ -188,7 +314,8 @@ class CameraController {
       }
     }
     // a card has room for the full sheet once it is about 340 px wide
-    useUI.getState().setLevel(level, focus, station, cards, k >= SHEET_K);
+    // station names are lettered from line level until each machine's card has taken their place
+    useUI.getState().setLevel(level, focus, station, cards, k >= SHEET_K, lod > 0.005 && b.cards < 0.995);
   }
 
   visibleCenter() {
@@ -213,7 +340,7 @@ class CameraController {
     const dist = Math.hypot(target.cx - from.cx, target.cy - from.cy) * Math.min(from.k, target.k);
     const bump = Math.min(0.55, dist / Math.max(this.W, this.H) * 0.5);
     const step = (now: number) => {
-      const p = Math.min(1, (now - t0) / dur);
+      const p = dur > 0 ? Math.min(1, Math.max(0, (now - t0) / dur)) : 1;
       const e = ease(p);
       const lk = lk0 + (lk1 - lk0) * e - bump * Math.sin(Math.PI * p);
       this.cam = {
@@ -298,7 +425,7 @@ class CameraController {
     const w = this.screenToWorld(px, py);
     const k = this.clampK(this.cam.k * f);
     this.cam = { cx: w.x - (px - this.W / 2) / k, cy: w.y - (py - this.H / 2) / k, k };
-    this.apply();
+    this.schedule();
   };
 
   private mid(a: { x: number; y: number }, b: { x: number; y: number }) {
@@ -332,7 +459,7 @@ class CameraController {
       const k = this.clampK((this.pinch.k * Math.hypot(a.x - b.x, a.y - b.y)) / this.pinch.d);
       this.cam = { cx: this.pinch.wx - (m.x - this.W / 2) / k, cy: this.pinch.wy - (m.y - this.H / 2) / k, k };
       this.lastDragAt = performance.now();
-      this.apply();
+      this.schedule();
       return;
     }
     const d = this.drag;
@@ -346,7 +473,7 @@ class CameraController {
       this.svg?.classList.add('dragging');
     }
     this.cam = { ...this.cam, cx: d.cx - dx / this.cam.k, cy: d.cy - dy / this.cam.k };
-    this.apply();
+    this.schedule();
   };
 
   private onUp = (e: PointerEvent) => {

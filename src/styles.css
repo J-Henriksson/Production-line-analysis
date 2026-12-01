@@ -222,15 +222,12 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--rule); 
 .map-svg { width: 100%; height: 100%; display: block; user-select: none; }
 .map-svg text { font-family: var(--sans); }
 
-/* Four altitudes, one drawing. The camera sets these as it moves:
-   --l0 supply chain · --lod line detail · --l2 a card on every machine · --l3 one machine (each 0..1, cross-fading). */
-.lv-plant { opacity: calc(var(--ilod, 1) * var(--nl0, 1)); }
-.lv-line { opacity: calc(var(--lod, 0) * var(--nl3, 1)); }
-/* station names stand in until each machine carries its card (--l2) */
-.lv-label { opacity: calc(var(--lod, 0) * var(--nl2, 1)); }
-.lv-nochain, .in-hall { opacity: var(--nl0, 1); }
-.chain-layer, .hh-chain { opacity: var(--l0, 0); }
-.machine-layer { opacity: var(--l2, 0); }
+/* Four altitudes, one drawing: supply chain, plant, line, machine, cross-fading as the zoom passes
+   each. The camera writes the opacity of every group that fades (see `Fade` in map/camera.ts)
+   straight onto it; these classes only say which groups can be clicked at which altitude. */
+/* A card's type grows with its card, so it is set once and scaled as drawn (geometricPrecision):
+   otherwise every line of it is shaped again at each new size, on every frame of a zoom. */
+.machine-layer text { text-rendering: geometricPrecision; }
 .is-plant .lv-line, .is-machine .lv-line, .is-plant .lv-label, .has-cards .lv-label, .is-chain .in-hall, .is-chain .lv-nochain { pointer-events: none; }
 .map-svg:not(.is-chain) .chain-layer { pointer-events: none; }
 
@@ -255,7 +252,6 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--rule); 
 
 .g-page { fill: var(--ground); }
 .g-grid { fill: none; stroke: var(--rule-2); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0.6; }
-.g-grid.fine { opacity: calc(var(--lod, 0) * 0.45); }
 .g-site { fill: var(--site); }
 .g-road rect { fill: var(--ground); }
 .g-bound { fill: none; stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 7 5; vector-effect: non-scaling-stroke; }
@@ -292,7 +288,7 @@ kbd { font-family: var(--mono); font-size: 10px; border: 1px solid var(--rule); 
 .hh-lost { font-family: var(--mono); font-size: 11.5px; fill: var(--ink-2); }
 .t-alert .hh-lost { fill: var(--red); font-weight: 600; }
 
-.equip-layer { opacity: calc((0.5 + var(--lod, 0) * 0.5) * var(--nl0, 1)); pointer-events: none; }
+.equip-layer { pointer-events: none; }
 .eq-base { fill: var(--equip); stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .eq-cell { stroke-dasharray: 4 3; }
 .eq-line { fill: none; stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }

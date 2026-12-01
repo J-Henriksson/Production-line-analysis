@@ -2,7 +2,8 @@
 //
 // One drawing, four altitudes. What a mark means stays the same at every zoom:
 // a square frame is a machine, the dot inside it is the product it makes.
-import { memo, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   CELL, CHAIN, DOWNSTREAM, EXTERNALS, EXT_BY_ID, FLOWS, HALLS, HALL_BY_ID, LINKS, ORG, PORT_BY_ID, SERVICES, SITE_RECT, STATIONS, STATION_BY_ID,
   edgeValue, flowPoints, flowUph, linkPoints, linkUph, polyLength, roundedPath, serviceUsers, valueOfNode, weightOf, worldPos,
@@ -17,12 +18,16 @@ import { atRisk, isHit, pathBetween, stepFrom, stepStates, type StepState } from
 import { sek } from '../sim/money';
 import { isNarrow, useUI } from '../sim/ui';
 import { camera } from './camera';
+import { Scr, refs } from './place';
 import { METHOD_BY_ID, isCamera, type Method } from '../data/policy';
 import { MethodChart } from '../video/MethodViews';
 import { usePolicy } from '../sim/policy';
 import { PITCH } from '../sim/line';
 
 export const DRAWER_W = 560;
+
+/** Belts inside the halls: plant geometry that is gone at supply-chain level. */
+const WORLD_IN_HALL = refs(camera.world, camera.fades.nochain);
 
 type EdgeState = 'ok' | 'risk' | 'alert';
 const RANK: Record<EdgeState, number> = { ok: 0, risk: 1, alert: 2 };
@@ -45,9 +50,9 @@ function outStates(st: Record<string, StationRT>) {
   return out;
 }
 
+/** The same object from one reading to the next for as long as no state in it has changed, so the belts are left alone. */
 export function useOutStates() {
-  const st = useSim((s) => s.st);
-  return useMemo(() => outStates(st), [st]);
+  return useSim(useShallow((s) => outStates(s.st)));
 }
 
 /** Everything a hovered station feeds, so its reach can be drawn on the plan. */
@@ -75,15 +80,6 @@ export function selectStation(id: string) {
   ui.select(id);
   camera.setInset(DRAWER_W);
   camera.fitStation(id);
-}
-
-/** A group whose inner units are screen pixels, anchored at a world point. */
-export function Scr({ x, y, className, children, onClick, sheet, card }: { x: number; y: number; className?: string; children: ReactNode; onClick?: (e: React.MouseEvent) => void; sheet?: boolean; card?: boolean }) {
-  return (
-    <g className={`scr ${className ?? ''}`} style={{ transform: `translate(${x}px, ${y}px) scale(var(${card ? '--ck' : sheet ? '--mk' : '--ik'}))` }} onClick={onClick}>
-      {children}
-    </g>
-  );
 }
 
 const pct = (v: number) => (v * 100).toFixed(0);
@@ -126,13 +122,15 @@ export function ChainLayer() {
   const lost = lostToday(st);
   const qi = useSim((s) => s.plantHist[s.plantHist.length - 1]);
   return (
-    <g className="chain-layer">
+    <g ref={camera.fades.chain} className="chain-layer">
       {CHAIN.map((n) => {
         const s = marks[n.id];
         const tone = s === 'cause' || s === 'breach' ? 'hit' : s === 'exposed' ? 'exp' : 'ok';
         return (
           <g key={n.id} className={`cn t-${tone}`}>
-            <path d={roundedPath(chainPath(n), 26)} className="cn-link" />
+            <g ref={camera.world}>
+              <path d={roundedPath(chainPath(n), 26)} className="cn-link" />
+            </g>
             <Scr x={n.x} y={n.y}>
               <rect x={-9} y={-9} width={18} height={18} className="cn-box" />
               <text x={17} y={-9} className="cn-name">{n.name}</text>
@@ -219,15 +217,30 @@ const Edge = memo(function Edge({ id, pts, state, big, rework, reach, w, uph }: 
   );
 });
 
+// A belt's course, weight and pace never change, so they are worked out once. Handed the same
+// course each time, a belt (and every part riding it) is only redrawn when its state changes.
+const HALL_FLOWS = HALLS.map((h) => ({
+  hall: h.id,
+  flows: FLOWS.filter((f) => (STATION_BY_ID[f.from]?.hall ?? PORT_BY_ID[f.from]?.hall) === h.id).map((f, i) => ({
+    f,
+    key: `${f.from}-${f.to}-${i}`,
+    id: `${f.from}-${f.to}`.replace(/\./g, '_'),
+    pts: flowPoints(f),
+    w: f.rework ? 1.25 : weightOf(edgeValue(f.from, f.to)),
+    uph: flowUph(f.from, f.to, f.rework),
+  })),
+}));
+const LINK_EDGES = LINKS.map((l) => ({ l, pts: linkPoints(l), w: l.rework ? 1.25 : weightOf(valueOfNode(l.from)), uph: linkUph(l) }));
+
 export function FlowsLayer() {
   const out = useOutStates();
   const hv = useHoverReach();
   return (
-    <g className="in-hall">
-      {HALLS.map((h) => (
-        <g key={h.id} className="hall-group" data-hall={h.id}>
-          {FLOWS.filter((f) => (STATION_BY_ID[f.from]?.hall ?? PORT_BY_ID[f.from]?.hall) === h.id).map((f, i) => (
-            <Edge key={`${f.from}-${f.to}-${i}`} id={`${f.from}-${f.to}`.replace(/\./g, '_')} pts={flowPoints(f)} state={out[f.from] ?? 'ok'} rework={f.rework} reach={!!hv && !f.rework && (f.from === hv.id || hv.set.has(f.from))} w={f.rework ? 1.25 : weightOf(edgeValue(f.from, f.to))} uph={flowUph(f.from, f.to, f.rework)} />
+    <g ref={WORLD_IN_HALL} className="in-hall">
+      {HALL_FLOWS.map((h) => (
+        <g key={h.hall} className="hall-group" data-hall={h.hall}>
+          {h.flows.map(({ f, key, id, pts, w, uph }) => (
+            <Edge key={key} id={id} pts={pts} state={out[f.from] ?? 'ok'} rework={f.rework} reach={!!hv && !f.rework && (f.from === hv.id || hv.set.has(f.from))} w={w} uph={uph} />
           ))}
         </g>
       ))}
@@ -239,14 +252,16 @@ export function LinksLayer() {
   const out = useOutStates();
   const hv = useHoverReach();
   return (
-    <g>
-      {LINKS.map((l) => {
+    <g ref={camera.ikScope}>
+      {LINK_EDGES.map(({ l, pts, w, uph }) => {
         const state = out[l.from] ?? 'ok';
         return (
           <g key={l.id}>
-            <Edge id={`L-${l.id}`} pts={linkPoints(l)} state={state} big rework={l.rework} reach={!!hv && !l.rework && hv.set.has(l.from)} w={l.rework ? 1.25 : weightOf(valueOfNode(l.from))} uph={linkUph(l)} />
+            <g ref={camera.world}>
+              <Edge id={`L-${l.id}`} pts={pts} state={state} big rework={l.rework} reach={!!hv && !l.rework && hv.set.has(l.from)} w={w} uph={uph} />
+            </g>
             {l.labelAt && (
-              <Scr x={l.labelAt[0]} y={l.labelAt[1]} className={`link-label lv-plant e-${state}`}>
+              <Scr x={l.labelAt[0]} y={l.labelAt[1]} fade="plant" className={`link-label lv-plant e-${state}`}>
                 <text textAnchor="middle" y={3}>{l.label}{!l.rework && <tspan className="ll-v" dx={7}>SEK {sek(valueOfNode(l.from))} each</tspan>}</text>
               </Scr>
             )}
@@ -262,13 +277,15 @@ export function ServiceLayer() {
   const st = useSim((s) => s.st);
   const hover = useUI((s) => s.hover?.id ?? null);
   return (
-    <g className="services in-hall">
+    <g ref={camera.fades.nochain} className="services in-hall">
       {SERVICES.map((sv) => {
         const m = st[sv.from].mstatus;
         return (
           <g key={sv.id} className={`svc m-${m} ${hover === sv.from ? 'rc' : ''}`}>
-            <path d={roundedPath(sv.pts.map(([x, y]) => ({ x, y })), 8)} />
-            <Scr x={sv.labelAt[0]} y={sv.labelAt[1]} className="lv-plant">
+            <g ref={camera.world}>
+              <path d={roundedPath(sv.pts.map(([x, y]) => ({ x, y })), 8)} />
+            </g>
+            <Scr x={sv.labelAt[0]} y={sv.labelAt[1]} fade="plant" className="lv-plant">
               <text textAnchor="middle" y={3}>{sv.label}</text>
             </Scr>
           </g>
@@ -324,6 +341,7 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
   }
   // a process step is a square; an inspection gate is a diamond, as on a flowchart
   const F = def.gate ? R * 0.84 : R;
+  const mark = useCallback((el: SVGGElement | null) => (el ? camera.place(el, x, y, 'marker') : undefined), [x, y]);
   return (
     <g
       className={`stn st-${state} m-${mach} ${def.gate ? 'gate' : ''} ${selected ? 'selected' : ''} ${reach ? 'rc' : ''} ${unmon ? 'unmon' : ''}`}
@@ -336,7 +354,7 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
       onPointerEnter={(e) => e.pointerType === 'mouse' && useUI.getState().setHover({ id: def.id, x: e.clientX, y: e.clientY })}
       onPointerLeave={() => useUI.getState().setHover(null)}
     >
-      <g className="mk" style={{ transform: `translate(${x}px, ${y}px) scale(var(--ms))` }}>
+      <g className="mk" ref={mark}>
         <circle r={R + 12} className="hit" />
         {(state === 'alert' || mach === 'fault') && <rect x={-F} y={-F} width={F * 2} height={F * 2} className="ping" transform={def.gate ? 'rotate(45)' : undefined} />}
         <rect x={-F} y={-F} width={F * 2} height={F * 2} className="mach" transform={def.gate ? 'rotate(45)' : undefined} />
@@ -360,7 +378,7 @@ const StationNode = memo(function StationNode({ def, conf, health, state, mach, 
           <text x={36} y={21.5} textAnchor="middle">{forecast} min</text>
         </Scr>
       )}
-      <Scr x={x + lx} y={y + ly} className="stn-label lv-label">
+      <Scr x={x + lx} y={y + ly} fade="label" className="stn-label lv-label">
         <text y={dy} textAnchor={anchor} className="n">{def.name}</text>
         <text y={dy + 13} textAnchor={anchor} className="m">
           {!def.machineOnly && <tspan className="k">{METHOD_BY_ID[method].short}</tspan>}
@@ -377,16 +395,19 @@ export function StationsLayer() {
   const st = useSim((s) => s.st);
   const plan = usePolicy((s) => s.plan);
   const selected = useUI((s) => s.selected);
+  // a station's readings change twice a second; they are only handed down while they are lettered,
+  // so at every other zoom a mark is redrawn when its state changes and not before
+  const labels = useUI((s) => s.labels);
   const hv = useHoverReach();
   return (
-    <g className="in-hall">
+    <g ref={camera.fades.nochain} className="in-hall">
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group" data-hall={h.id}>
           {STATIONS.filter((s) => s.hall === h.id).map((def) => {
             const r = st[def.id];
             return (
               <StationNode
-                key={def.id} def={def} conf={r.conf} health={r.health} state={nodeState(r)} mach={r.mstatus} forecast={r.forecast}
+                key={def.id} def={def} conf={labels ? r.conf : 0} health={labels ? r.health : 0} state={nodeState(r)} mach={r.mstatus} forecast={r.forecast}
                 selected={selected === def.id} reach={!!hv && (hv.id === def.id || hv.set.has(def.id))} method={plan[def.id]?.method ?? 'video'}
               />
             );
@@ -431,8 +452,26 @@ const MachineCell = memo(function MachineCell({ def, r, defect, method, full }: 
       <Scr sheet={full} card={!full} x={x0} y={top} className="mc-title">
         <text y={full ? -6 : -4}>{def.name}{full && <tspan dx={8} className="mc-code">{def.code}</tspan>}</text>
       </Scr>
-      <rect x={x0} y={top} width={CELL.w - 4} height={52} className="mc-panel" />
-      <rect x={x0} y={bot} width={CELL.w - 4} height={52} className="mc-panel" />
+      <g ref={camera.world}>
+        <rect x={x0} y={top} width={CELL.w - 4} height={52} className="mc-panel" />
+        <rect x={x0} y={bot} width={CELL.w - 4} height={52} className="mc-panel" />
+        {!def.machineOnly && (
+          <>
+            {/* what watches the product: the camera's picture, or the instrument of its method */}
+            {isCamera(method) ? (
+              feed && (
+                <image
+                  href={feedUrl(feed.key, 'jpg')} x={feed.flip ? -cr.x - cr.w : cr.x} y={cr.y} width={cr.w} height={cr.h}
+                  preserveAspectRatio="xMidYMid slice" transform={feed.flip ? 'scale(-1,1)' : undefined} className="mc-still"
+                />
+              )
+            ) : (
+              <MethodChart id={def.id} method={method} frame={cr} />
+            )}
+            <rect x={cr.x} y={cr.y} width={cr.w} height={cr.h} className="mc-cam" />
+          </>
+        )}
+      </g>
       {def.machineOnly ? (
         full ? (
           <Scr sheet x={x0 + 4} y={top + 2} className="mc-prod">
@@ -450,18 +489,6 @@ const MachineCell = memo(function MachineCell({ def, r, defect, method, full }: 
         )
       ) : (
         <>
-          {/* what watches the product: the camera's picture, or the instrument of its method */}
-          {isCamera(method) ? (
-            feed && (
-              <image
-                href={feedUrl(feed.key, 'jpg')} x={feed.flip ? -cr.x - cr.w : cr.x} y={cr.y} width={cr.w} height={cr.h}
-                preserveAspectRatio="xMidYMid slice" transform={feed.flip ? 'scale(-1,1)' : undefined} className="mc-still"
-              />
-            )
-          ) : (
-            <MethodChart id={def.id} method={method} frame={cr} />
-          )}
-          <rect x={cr.x} y={cr.y} width={cr.w} height={cr.h} className="mc-cam" />
           {full ? (
             <Scr sheet x={cr.x + cr.w + 4} y={top + 2} className="mc-prod">
               <text y={12} className="mc-l">Product<tspan dx={8} className="mc-worth">SEK {sek(def.value)} each</tspan></text>
@@ -505,18 +532,42 @@ const MachineCell = memo(function MachineCell({ def, r, defect, method, full }: 
   );
 });
 
+/**
+ * The machines in or near the view. Only they get a card: a card is twenty lines of lettering, and
+ * forty of them re-set on every reading is what made the drawing stall once it was zoomed in.
+ */
+function useInView(on: boolean) {
+  const [ids, setIds] = useState('');
+  useEffect(() => {
+    if (!on) return;
+    return camera.subscribe(() => {
+      const vb = camera.viewBox();
+      const mx = CELL.w * 0.75;
+      const my = CELL.h * 0.75;
+      let seen = '';
+      for (const s of STATIONS) {
+        const p = worldPos(s.id);
+        if (p.x > vb.x - mx && p.x < vb.x + vb.w + mx && p.y > vb.y - my && p.y < vb.y + vb.h + my) seen += `${s.id} `;
+      }
+      setIds(seen);
+    });
+  }, [on]);
+  return useMemo(() => new Set(ids.split(' ')), [ids]);
+}
+
 export function MachineLayer() {
   const cards = useUI((s) => s.cards);
   const full = useUI((s) => s.fullCards);
   const st = useSim((s) => s.st);
   const incidents = useSim((s) => s.incidents);
   const plan = usePolicy((s) => s.plan);
+  const inView = useInView(cards);
   if (!cards) return null;
   return (
-    <g className="machine-layer">
+    <g ref={camera.fades.cards} className="machine-layer">
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group" data-hall={h.id}>
-          {STATIONS.filter((s) => s.hall === h.id).map((def) => (
+          {STATIONS.filter((s) => s.hall === h.id && inView.has(s.id)).map((def) => (
             <MachineCell key={def.id} def={def} r={st[def.id]} defect={topDefect(def.id, incidents)} method={plan[def.id]?.method ?? 'video'} full={full} />
           ))}
         </g>
@@ -531,7 +582,7 @@ export function MachineLayer() {
 
 export function PortsLayer() {
   return (
-    <g className="lv-line">
+    <g ref={camera.fades.line} className="lv-line">
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group ports" data-hall={h.id}>
           {h.ports.map((p) => {
@@ -567,6 +618,44 @@ export function PortsLayer() {
 // Hall headers and outlines
 // ---------------------------------------------------------------------------
 
+/** One hall's outline and header. It is handed what it letters, so it is redrawn when that changes and not on every reading. */
+const HallHead = memo(function HallHead({ id, state, tone, note, lost, qi, last, focus }: { id: HallId; state: string; tone: string; note: string; lost: string; qi: string; last: string; focus: boolean }) {
+  const h = HALL_BY_ID[id];
+  const go = (e: React.MouseEvent) => {
+    if (camera.wasDrag()) return;
+    e.stopPropagation();
+    camera.fitHall(h.id);
+  };
+  return (
+    <g className={`hall-head st-${state} t-${tone} ${focus ? 'focus' : ''}`}>
+      <g ref={camera.world}>
+        {state === 'risk' && <rect x={h.x} y={h.y} width={h.w} height={h.h} className="hall-expo" />}
+        <rect x={h.x} y={h.y} width={h.w} height={h.h} className="hall-outline" />
+      </g>
+      <Scr x={h.x} y={h.y} fade="nochain" className="hh-l lv-nochain" onClick={go}>
+        <rect x={7} y={7} width={20} height={20} className="hh-box" />
+        <text x={17} y={22} textAnchor="middle" className="hh-letter">{h.id}</text>
+        <text x={35} y={22} className="hh-name hh-full">{h.name}</text>
+        <text x={35} y={22} className="hh-name hh-short">{h.short}</text>
+      </Scr>
+      <Scr x={h.x + h.w} y={h.y} fade="nochain" className="hh-r lv-nochain">
+        <text x={-9} y={22} textAnchor="end">
+          {note && <tspan className="hh-note">{note}</tspan>}
+          {lost && <tspan dx={note ? 10 : 0} className="hh-lost">−{lost}</tspan>}
+          {qi && <tspan dx={8} className="hh-qi">Q {qi}</tspan>}
+          <tspan dx={8} className={`hh-oee ${note ? 'has-note' : ''}`}>{last}</tspan>
+        </text>
+      </Scr>
+      <Scr x={h.x + h.w / 2} y={h.y + h.h / 2} fade="chain" className="hh-chain">
+        <text textAnchor="middle" y={5}>{h.short}</text>
+      </Scr>
+      <Scr x={h.x + h.w / 2} y={h.y + h.h / 2} className="hh-mark">
+        <text textAnchor="middle" y={11}>{h.id}</text>
+      </Scr>
+    </g>
+  );
+});
+
 export function HallLayer() {
   const st = useSim((s) => s.st);
   const sums = useMemo(() => allHallSummaries(st), [st]);
@@ -577,36 +666,12 @@ export function HallLayer() {
         const s = sums[h.id];
         const note = s.alerts > 0 ? `${s.alerts} in breach` : s.faults > 0 ? `${s.faults} machine ${s.faults === 1 ? 'fault' : 'faults'}` : s.warns > 0 ? `${s.warns} degrading` : s.risks > 0 ? `${s.risks} with suspect pumps` : s.forecasts > 0 ? 'breach predicted' : '';
         const tone = s.alerts || s.faults || s.warns ? 'alert' : s.risks ? 'risk' : s.forecasts ? 'fc' : 'ok';
-        const go = (e: React.MouseEvent) => {
-          if (camera.wasDrag()) return;
-          e.stopPropagation();
-          camera.fitHall(h.id);
-        };
         return (
-          <g key={h.id} className={`hall-head st-${s.state} t-${tone} ${focus === h.id ? 'focus' : ''}`}>
-            {s.state === 'risk' && <rect x={h.x} y={h.y} width={h.w} height={h.h} className="hall-expo" />}
-            <rect x={h.x} y={h.y} width={h.w} height={h.h} className="hall-outline" />
-            <Scr x={h.x} y={h.y} className="hh-l lv-nochain" onClick={go}>
-              <rect x={7} y={7} width={20} height={20} className="hh-box" />
-              <text x={17} y={22} textAnchor="middle" className="hh-letter">{h.id}</text>
-              <text x={35} y={22} className="hh-name hh-full">{h.name}</text>
-              <text x={35} y={22} className="hh-name hh-short">{h.short}</text>
-            </Scr>
-            <Scr x={h.x + h.w} y={h.y} className="hh-r lv-nochain">
-              <text x={-9} y={22} textAnchor="end">
-                {note && <tspan className="hh-note">{note}</tspan>}
-                {s.lost >= 1 && <tspan dx={note ? 10 : 0} className="hh-lost">−{sek(s.lost)}</tspan>}
-                {h.id !== 'U' && <tspan dx={8} className="hh-qi">Q {(s.qi * 100).toFixed(1)}</tspan>}
-                <tspan dx={8} className={`hh-oee ${note ? 'has-note' : ''}`}>{h.id === 'U' ? `health ${pct(s.health)}` : `OEE ${pct(s.oee)}`}</tspan>
-              </text>
-            </Scr>
-            <Scr x={h.x + h.w / 2} y={h.y + h.h / 2} className="hh-chain">
-              <text textAnchor="middle" y={5}>{h.short}</text>
-            </Scr>
-            <Scr x={h.x + h.w / 2} y={h.y + h.h / 2} className="hh-mark">
-              <text textAnchor="middle" y={11}>{h.id}</text>
-            </Scr>
-          </g>
+          <HallHead
+            key={h.id} id={h.id} state={s.state} tone={tone} note={note} focus={focus === h.id}
+            lost={s.lost >= 1 ? sek(s.lost) : ''} qi={h.id !== 'U' ? (s.qi * 100).toFixed(1) : ''}
+            last={h.id === 'U' ? `health ${pct(s.health)}` : `OEE ${pct(s.oee)}`}
+          />
         );
       })}
     </g>
@@ -638,17 +703,19 @@ export function ExternalLayer() {
               else camera.fitChain();
             }}
           >
-            <g transform={`translate(${e.x},${e.y})`}>
-              <circle r={44} className="ext-body" />
-              <g transform="scale(1.5)" className="ext-icon">
-                {isCust ? (
-                  <path d="M-6 -2a4 4 0 1 0 0.01 0zM-13 11c0-5 3-8 7-8s7 3 7 8M6 -4a3.4 3.4 0 1 0 0.01 0zM4 3.4c4 0 8 2.4 8 7.6" />
-                ) : (
-                  <path d="M-14 -6h16v14h-16zM2 -1h7l4 5v4h-11zM-9 11a2.4 2.4 0 1 0 0.01 0zM7 11a2.4 2.4 0 1 0 0.01 0z" />
-                )}
+            <g ref={camera.world}>
+              <g transform={`translate(${e.x},${e.y})`}>
+                <circle r={44} className="ext-body" />
+                <g transform="scale(1.5)" className="ext-icon">
+                  {isCust ? (
+                    <path d="M-6 -2a4 4 0 1 0 0.01 0zM-13 11c0-5 3-8 7-8s7 3 7 8M6 -4a3.4 3.4 0 1 0 0.01 0zM4 3.4c4 0 8 2.4 8 7.6" />
+                  ) : (
+                    <path d="M-14 -6h16v14h-16zM2 -1h7l4 5v4h-11zM-9 11a2.4 2.4 0 1 0 0.01 0zM7 11a2.4 2.4 0 1 0 0.01 0z" />
+                  )}
+                </g>
               </g>
             </g>
-            <Scr x={e.x} y={e.y + 44} className="ext-label lv-nochain">
+            <Scr x={e.x} y={e.y + 44} fade="nochain" className="ext-label lv-nochain">
               <text y={18} textAnchor="middle" className="n">{isCust ? 'Customers & field' : 'Suppliers'}</text>
               <text y={32} textAnchor="middle" className="m">{isCust ? `${support} open support cases` : e.sub}</text>
             </Scr>
@@ -671,7 +738,7 @@ export function RippleLayer({ part }: { part: 'marks' | 'pins' }) {
   const open = activeIncidents(incidents);
   if (!open.length) return null;
   return (
-    <g className="ripple">
+    <g ref={part === 'marks' ? camera.world : undefined} className="ripple">
       {open.map(({ sc, inc }) => {
         const states = stepStates(sc, inc, st, support);
         return (

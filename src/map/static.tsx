@@ -2,6 +2,10 @@
 import { memo } from 'react';
 import { HALLS, HALL_BY_ID, ORG, SITE_RECT, STATIONS, type StationDef } from '../data/plant';
 import { camera } from './camera';
+import { Scr, World, refs } from './place';
+
+/** Equipment footprints: plant geometry, faint from afar and full at line level. */
+const WORLD_EQUIP = refs(camera.world, camera.fades.equip);
 
 export const Defs = memo(function Defs() {
   return (
@@ -30,33 +34,35 @@ export const Ground = memo(function Ground() {
   const s = SITE_RECT;
   return (
     <g className="ground">
-      <rect x={-3000} y={-3000} width={8500} height={7500} className="g-page" />
-      <path d={GRID} className="g-grid" />
-      <rect x={s.x} y={s.y} width={s.w} height={s.h} className="g-site" />
-      <path d={FINE} className="g-grid fine" />
-      <rect x={s.x} y={s.y} width={s.w} height={s.h} className="g-bound" />
+      <World>
+        <rect x={-3000} y={-3000} width={8500} height={7500} className="g-page" />
+        <path d={GRID} className="g-grid" />
+        <rect x={s.x} y={s.y} width={s.w} height={s.h} className="g-site" />
+        <path ref={camera.fades.fine} d={FINE} className="g-grid fine" />
+        <rect x={s.x} y={s.y} width={s.w} height={s.h} className="g-bound" />
+        <g className="g-scale" transform={`translate(${s.x + s.w - 260},${s.y + s.h + 22})`}>
+          <path d="M0 0H200M0 -5V5M100 -3V3M200 -5V5" />
+        </g>
+      </World>
 
       {/* drawing furniture */}
-      <g className="scr g-title" style={{ transform: `translate(${s.x}px, ${s.y + s.h}px) scale(var(--ik))` }}>
+      <Scr x={s.x} y={s.y + s.h} className="g-title">
         <text x={0} y={20} className="g-t1">{ORG.company} · {ORG.site}</text>
-      </g>
-      <g className="g-scale" transform={`translate(${s.x + s.w - 260},${s.y + s.h + 22})`}>
-        <path d="M0 0H200M0 -5V5M100 -3V3M200 -5V5" />
-        <g className="scr" style={{ transform: 'translate(100px, 0px) scale(var(--ik))' }}>
-          <text y={15} textAnchor="middle">20 m</text>
-        </g>
-      </g>
-      <g className="g-north scr" style={{ transform: `translate(${s.x + s.w - 14}px, ${s.y + s.h + 22}px) scale(var(--ik))` }}>
+      </Scr>
+      <Scr x={s.x + s.w - 160} y={s.y + s.h + 22} className="g-scale">
+        <text y={15} textAnchor="middle">20 m</text>
+      </Scr>
+      <Scr x={s.x + s.w - 14} y={s.y + s.h + 22} className="g-north">
         <path d="M0 -9L4.5 6 0 3 -4.5 6Z" />
         <text x={0} y={19} textAnchor="middle">N</text>
-      </g>
+      </Scr>
     </g>
   );
 });
 
 export const HallFloors = memo(function HallFloors() {
   return (
-    <g>
+    <g ref={camera.world}>
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group" data-hall={h.id}>
           <rect
@@ -177,7 +183,7 @@ function EquipShape({ s }: { s: StationDef }) {
 
 export const Equipment = memo(function Equipment() {
   return (
-    <g className="equip-layer">
+    <g ref={WORLD_EQUIP} className="equip-layer">
       {HALLS.map((h) => (
         <g key={h.id} className="hall-group" data-hall={h.id}>
           {STATIONS.filter((s) => s.hall === h.id).map((s) => {
