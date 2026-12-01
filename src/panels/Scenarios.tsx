@@ -60,7 +60,7 @@ export function Scenarios() {
             {active ? (
               <button className="btn line sm" onClick={() => resolve(sc.id)}>Clear</button>
             ) : (
-              <button className="btn solid sm" onClick={start} title={walk ? 'Plays this flaw from the check that let it through to the fix, about two minutes' : undefined}>Start</button>
+              <button className="btn solid sm" onClick={start} title={walk ? 'Walks this flaw from the check that let it through to the fix. → moves on, ← goes back, Esc leaves' : undefined}>Start</button>
             )}
           </div>
         );

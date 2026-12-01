@@ -49,10 +49,11 @@ export function Tour() {
     if (!t.on) return;
     // ahead of the app's own keys: Esc leaves the demo before it closes anything under it
     const onKey = (e: KeyboardEvent) => {
-      const { stop, next, toggle } = useTour.getState();
+      const { stop, next, back, toggle, walk } = useTour.getState();
       if (e.key === 'Escape') stop();
       else if (e.key === ' ') toggle();
       else if (e.key === 'ArrowRight') next();
+      else if (e.key === 'ArrowLeft' && walk) back();
       else return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -61,7 +62,8 @@ export function Tour() {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [t.on, t.awaiting]);
 
-  if (!t.on) return null;
+  // a scenario's walk is the presenter's to tell: nothing is put on top of the app, and the keys above are all there is
+  if (!t.on || t.walk) return null;
   const chapter = t.chapters.indexOf(t.chapter);
   const last = calls[calls.length - 1];
   const live = onDatabricks();

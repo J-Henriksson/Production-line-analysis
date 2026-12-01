@@ -86,6 +86,9 @@ class CameraController {
     this.putK = NaN;
     this.ro = new ResizeObserver(() => {
       const r = host.getBoundingClientRect();
+      // Behind another page the map has no size. It keeps the one it had, so a view asked for from
+      // that page (a machine picked on Ripple, the plant at the end of a walk) fits when the map is back.
+      if (!r.width || !r.height) return;
       const first = !this.fitted;
       this.W = Math.max(200, r.width);
       this.H = Math.max(200, r.height);
