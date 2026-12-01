@@ -1,15 +1,21 @@
 // The line camera (or this device's camera) with the model's reading drawn on top.
 //
-// The clip runs at the pace of the line. Each part that reaches the station on the map starts the
-// next part's stretch of footage, faster or slower as the station's throughput asks, and the clip
-// waits on its last frame when the next part is not due yet.
+// The clip always runs, at a steady speed. Where one part's footage fills one cycle of the station at
+// close to its own speed, it keeps step with the line: each part that reaches the station on the map
+// starts the next part's stretch of footage. Where it cannot (several parts pass in one loop of the
+// clip, or the station is much faster or slower than the footage), the clip runs at its own speed
+// and counts the parts as they pass in the picture, rather than run in slow motion or stand on a
+// frame until the next part is due.
 //
 // The classification window is drawn where the part is in that frame: public/feeds/tracks.json
 // says where, clip by clip. So the window sits on the part and nowhere else, there is none when no
 // part is in view, and a flagged part gets a second, smaller window on the flaw itself.
 //
 //   video  the live clip, the motion the model did not expect (computed from the pixels), and a trace of that error
-//   image  one still per part, taken as it passes; the verdict belongs to the still, not to the clip
+//   image  one still per part, taken as it passes; the verdict belongs to the still, not to the clip.
+//          No two parts arrive alike, so no two stills are alike: each is its own frame of the clip,
+//          with the part a little moved, turned, nearer or further, under its own light. A new still
+//          pushes the last one out, the model reads it, and only then does it have a verdict.
 
 import { useEffect, useRef, useState } from 'react';
 import { STATION_BY_ID } from '../data/plant';
@@ -26,9 +32,19 @@ const W = 960;
 const H = 540;
 const TRACE = 96;
 const RED = '#e2261c';
-/** The clip never runs slower or faster than this to keep up with the line; past that it waits, or cuts to the next part. */
-const SLOWEST = 0.75;
-const FASTEST = 3;
+/** A clip keeps step with the line while that asks for a speed between these; outside them it runs at its own. */
+const STEP_MIN = 0.85;
+const STEP_MAX = 1.5;
+/** Seconds out of place at which the clip's speed is nudged, at which the nudge ends, how big it is, and past which the clip cuts instead. */
+const DRIFT = 0.15;
+const SETTLED = 0.04;
+const NUDGE = 0.1;
+const CUT = 0.7;
+/** Image model: how far into its cycle a part is when its still is taken. */
+const DUE = 0.1;
+/** Milliseconds a new still takes to push the last one out, and then the model takes to read it. */
+const SLIDE = 300;
+const THINK = 480;
 
 type Source = 'line' | 'device';
 
@@ -76,8 +92,10 @@ interface Plan {
   c: number; // parts per loop of the clip
   start: number; // the stretch this station starts on, so stations sharing a clip are out of step
   segs: { a: number; len: number }[];
-  /** Seconds into each stretch at which its part is best in view: when the image model takes its still. */
+  /** Seconds into each stretch at which its part is best in view. */
   shot: number[];
+  /** Every moment of each stretch at which its part is whole in the picture and near enough: any of them makes a still. */
+  good: number[][];
   /** `seg`: the stretch a part came in on. `ord`: its place among those in view with it from the same one. `wide`: in view all clip long, so it is whichever part the line is on. */
   objects: (ClipObject & { seg: number; ord: number; wide: boolean })[];
   segOf: (t: number) => number;
@@ -133,7 +151,22 @@ function planClip(track: ClipTrack | null, D: number, offset: number): Plan {
     }
     return at;
   });
-  return { D, c, start, segs, shot, objects, segOf, clean, marked: clean.length ? marked : [] };
+  const good = segs.map((sg, i) => {
+    const whole: { p: number; area: number }[] = [];
+    for (let p = 0.05; p < sg.len - 0.05; p += 0.1) {
+      const t = mod(sg.a + p, D);
+      let area = 0;
+      for (const o of objects) {
+        if ((o.wide ? segOf(t) : o.seg) !== i) continue;
+        const b = boxAt(o, t);
+        if (b && b.x > 0.02 && b.y > 0.02 && b.x + b.w < 0.98 && b.y + b.h < 0.98) area = Math.max(area, b.w * b.h);
+      }
+      if (area) whole.push({ p, area });
+    }
+    const most = Math.max(0, ...whole.map((x) => x.area));
+    return whole.filter((x) => x.area >= most * 0.6).map((x) => x.p);
+  });
+  return { D, c, start, segs, shot, good, objects, segOf, clean, marked: clean.length ? marked : [] };
 }
 
 /** Where a tracked part is at clip time `t`, or null when it is not in the picture. */
@@ -148,6 +181,84 @@ function boxAt(o: ClipObject, t: number): Box | null {
   return { x: a[1] + (b[1] - a[1]) * f, y: a[2] + (b[2] - a[2]) * f, w: a[3] + (b[3] - a[3]) * f, h: a[4] + (b[4] - a[4]) * f };
 }
 
+// ---------------------------------------------------------------------------
+// One still per part, and no two parts arrive alike
+// ---------------------------------------------------------------------------
+
+/** How one part sits under the camera: moved, turned and nearer or further than the last, under its own light. */
+interface Pose {
+  /** The point the picture is turned and scaled about, and how far that point is moved, in picture pixels. */
+  ax: number;
+  ay: number;
+  tx: number;
+  ty: number;
+  rot: number;
+  s: number;
+  /** Exposure, contrast and colour of this exposure. */
+  filter: string;
+  /** Which way the light falls across the picture, and how strongly. */
+  lit: number;
+  shade: number;
+}
+/** The frame as the clip has it. */
+const LEVEL: Pose = { ax: W / 2, ay: H / 2, tx: 0, ty: 0, rot: 0, s: 1, filter: 'none', lit: 0, shade: 0 };
+
+/** The least scale at which the turned and moved picture still fills the frame. */
+function cover(ax: number, ay: number, tx: number, ty: number, rot: number) {
+  const c = Math.cos(rot);
+  const sn = Math.sin(rot);
+  let s = 1;
+  for (const [cx, cy] of [[0, 0], [W, 0], [0, H], [W, H]]) {
+    // the corner of the frame, back through the move and the turn
+    const dx = cx - ax - tx;
+    const dy = cy - ay - ty;
+    const qx = dx * c + dy * sn;
+    const qy = dy * c - dx * sn;
+    s = Math.max(s, qx > 0 ? qx / (W - ax) : -qx / ax, qy > 0 ? qy / (H - ay) : -qy / ay);
+  }
+  return s * 1.004;
+}
+
+/** Where a box in the clip's frame lands in the still. */
+function place(p: Pose, b: Box): Box {
+  const c = Math.cos(p.rot);
+  const sn = Math.sin(p.rot);
+  const dx = (b.x + b.w / 2) * W - p.ax;
+  const dy = (b.y + b.h / 2) * H - p.ay;
+  const w = b.w * p.s;
+  const h = b.h * p.s;
+  return { x: (p.ax + p.tx + p.s * (dx * c - dy * sn)) / W - w / 2, y: (p.ay + p.ty + p.s * (dx * sn + dy * c)) / H - h / 2, w, h };
+}
+
+/** The pose of a station's nth part: the same every time it is asked, and one that keeps the part whole in the picture. */
+function poseOf(id: string, n: number, box: Box): Pose {
+  const r = (ch: number) => unitRand(id, n, 21 + ch) * 2 - 1;
+  const ax = clamp((box.x + box.w / 2) * W, W * 0.2, W * 0.8);
+  const ay = clamp((box.y + box.h / 2) * H, H * 0.2, H * 0.8);
+  const filter = `brightness(${(1 + r(4) * 0.12).toFixed(3)}) contrast(${(1.02 + r(5) * 0.08).toFixed(3)}) saturate(${(1 + r(6) * 0.18).toFixed(3)})`;
+  const light = { lit: r(7) * Math.PI, shade: 0.1 + Math.abs(r(8)) * 0.14 };
+  // as much of the move as the frame has room for
+  for (let k = 1; k > 0.1; k *= 0.6) {
+    const rot = r(0) * 0.065 * k;
+    const tx = r(1) * 0.07 * W * k;
+    const ty = r(2) * 0.08 * H * k;
+    const s = Math.max(1 + (0.08 + r(3) * 0.08) * k, cover(ax, ay, tx, ty, rot));
+    const pose = { ax, ay, tx, ty, rot, s, filter, ...light };
+    const b = place(pose, box);
+    if (s <= 1.4 && b.x > 0.012 && b.y > 0.03 && b.x + b.w < 0.988 && b.y + b.h < 0.97) return pose;
+  }
+  return { ...LEVEL, filter, ...light };
+}
+
+/** The window the detector puts on a part: on it, and never quite the same twice. */
+function windowOf(id: string, n: number, b: Box): Box {
+  const r = (ch: number) => unitRand(id, n, 31 + ch) * 2 - 1;
+  const k = 1.03 + r(0) * 0.045;
+  const w = Math.min(b.w * k, 0.99);
+  const h = Math.min(b.h * k, 0.99);
+  return { x: clamp(b.x + b.w / 2 - w / 2 + r(1) * 0.035 * b.w, 0.004, 0.996 - w), y: clamp(b.y + b.h / 2 - h / 2 + r(2) * 0.035 * b.h, 0.004, 0.996 - h), w, h };
+}
+
 export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin }: { stationId: string; compact?: boolean; mode?: FeedMode; onTwin?: () => void }) {
   const def = STATION_BY_ID[stationId];
   const feed = FEEDS[stationId];
@@ -159,6 +270,8 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
   const confRef = useRef<HTMLElement>(null);
   const unitRef = useRef<HTMLSpanElement>(null);
   const stillRef = useRef<HTMLCanvasElement>(null);
+  const shotRef = useRef<HTMLSpanElement>(null);
+  const rowRef = useRef<HTMLOListElement>(null);
   const [shots, setShots] = useState<Shot[]>([]);
   const [source, setSource] = useState<Source>('line');
   const [marks, setMarks] = useState(true);
@@ -210,7 +323,8 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       return;
     }
     v.srcObject = null;
-    v.src = feedUrl(feed.key, 'mp4');
+    // a tile on the camera wall plays the half-size copy: a hall of them decodes a quarter of the pixels
+    v.src = feedUrl(feed.key, 'mp4', compact);
     v.poster = feedUrl(feed.key, 'jpg');
     const fail = () => setProblem('No picture from this camera.');
     v.addEventListener('error', fail, { once: true });
@@ -219,13 +333,15 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       v.removeAttribute('src');
       v.load();
     };
-  }, [source, feed]);
+  }, [source, feed, compact]);
 
   // the line, the pixels and the overlay
   useEffect(() => {
     const v = videoRef.current!;
     const canvas = overlayRef.current!;
     const ctx = canvas.getContext('2d')!;
+    // everything is drawn in the picture's own 960 x 540, whatever size the canvas is (a tile's is half that)
+    ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
     const tctx = traceRef.current?.getContext('2d') ?? null;
     const css = getComputedStyle(document.documentElement);
     const inkC = css.getPropertyValue('--ink').trim();
@@ -241,6 +357,9 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
     const trace: { e: number; tick: boolean }[] = [];
     let primed = false;
     let mean = 0;
+    // what this camera's picture usually does: a busy clip is not an alarming one, so the trace shows the error against this
+    let usual = 0;
+    let sampled = 0;
 
     let plan: Plan | null = null;
     const getPlan = () => {
@@ -252,9 +371,12 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
 
     // the frame that is on screen, not the one being decoded
     let frameT: number | null = null;
+    let fresh = true; // and whether it is one the marks have not been drawn on yet
+    let lastPaint = -1e9;
     let vfc = 0;
     const onFrame: VideoFrameRequestCallback = (_, md) => {
       frameT = md.mediaTime;
+      fresh = true;
       vfc = v.requestVideoFrameCallback(onFrame);
     };
     if ('requestVideoFrameCallback' in v) vfc = v.requestVideoFrameCallback(onFrame);
@@ -288,28 +410,91 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       return j;
     };
 
-    /** Where the clip should be for the part at the station now. */
-    const aim = (p: Plan, u: Unit) => {
+    /** The stretch of the clip that is part `n`. */
+    const stretch = (p: Plan, n: number) => {
       // footage that shows a marked defect is kept for the parts the station flags
-      const pool = p.marked.length ? (judge(u.n).ok ? p.clean : p.marked) : null;
-      const i = pool ? pool[mod(u.n + p.start, pool.length)] : mod(u.n + p.start, p.c);
-      const sg = p.segs[i];
-      const rate = u.rate > 0 ? clamp(sg.len * u.rate, SLOWEST, FASTEST) : SLOWEST;
-      const run = u.rate > 0 ? (u.f / u.rate) * rate : 0;
-      const at = Math.min(run, sg.len - 0.04);
-      return { i, at, rate, hold: !lineClock.running || u.rate <= 0 || run >= sg.len - 0.04, target: mod(sg.a + at, p.D) };
+      const pool = p.marked.length ? (judge(n).ok ? p.clean : p.marked) : null;
+      return pool ? pool[mod(n + p.start, pool.length)] : mod(n + p.start, p.c);
     };
-    const drive = (g: ReturnType<typeof aim>, D: number) => {
+    /** The part in the picture (`n`), its stretch of the clip, how far into it the clip should be, and at what speed. */
+    interface Aim {
+      n: number;
+      i: number;
+      at: number;
+      rate: number;
+      hold: boolean;
+      target: number;
+    }
+    /** Whether one part's footage fills one cycle of the station at close to its own speed. */
+    const inStep = (p: Plan, u: Unit) => !p.marked.length && u.rate > 0 && p.segs.every((sg) => sg.len * u.rate >= STEP_MIN && sg.len * u.rate <= STEP_MAX);
+    // The clip at its own speed: the part in the picture, its stretch, and the line time it came in at.
+    let own: { n: number; i: number; t0: number } | null = null;
+    /** The stretch after stretch `i`, for part `n`: the next one round the loop, or one picked for that part's verdict. */
+    const after = (p: Plan, i: number, n: number) => (p.marked.length ? stretch(p, n) : (i + 1) % p.c);
+    const ownAim = (p: Plan, u: Unit): Aim => {
+      const t = lineClock.now();
+      if (!own) {
+        let i = stretch(p, u.n);
+        let at = 0;
+        if (!p.marked.length) {
+          // every view of a station is at the same place in its clip at the same moment
+          at = mod(t, p.D);
+          i = p.start;
+          while (at >= p.segs[i].len) {
+            at -= p.segs[i].len;
+            i = (i + 1) % p.c;
+          }
+        }
+        own = { n: u.n, i, t0: t - at };
+      }
+      // the parts that have gone by since the last look
+      for (let k = 0; k < 6 && t - own.t0 >= p.segs[own.i].len; k++) own = { n: own.n + 1, i: after(p, own.i, own.n + 1), t0: own.t0 + p.segs[own.i].len };
+      if (t - own.t0 >= p.segs[own.i].len) own.t0 = t; // away for a long while: carry on from here
+      const at = t - own.t0;
+      return { n: own.n, i: own.i, at, rate: 1, hold: !lineClock.running, target: mod(p.segs[own.i].a + at, p.D) };
+    };
+    /** Where the clip should be now, and for which part. */
+    const aim = (p: Plan, u: Unit): Aim => {
+      if (!inStep(p, u)) return ownAim(p, u);
+      // in step with the line: this part's stretch, spread over its cycle, running straight on into the next
+      const i = stretch(p, u.n);
+      const sg = p.segs[i];
+      const at = u.f * sg.len;
+      return { n: u.n, i, at, rate: sg.len * u.rate, hold: !lineClock.running, target: mod(sg.a + at, p.D) };
+    };
+    // A steady speed is what makes the picture smooth, so the clip's speed is set once and left alone.
+    // Only when the clip has drifted is it nudged, by a fixed amount, until it is back in place.
+    let trim = 0;
+    const drive = (g: Aim, D: number) => {
       if (v.seeking) return;
       const d = lag(g.target, v.currentTime, D);
       if (g.hold) {
+        trim = 0;
         if (!v.paused) v.pause();
         if (Math.abs(d) > 0.06) v.currentTime = g.target;
         return;
       }
-      if (Math.abs(d) > 0.5) v.currentTime = g.target;
-      else v.playbackRate = clamp(g.rate * (1 + clamp(d, -0.35, 0.35)), 0.25, 4);
+      if (Math.abs(d) > CUT) {
+        // another part's footage, or a picture that was out of view for a while: cut to it
+        trim = 0;
+        v.currentTime = g.target;
+      } else if (Math.abs(d) > DRIFT) trim = d > 0 ? NUDGE : -NUDGE;
+      else if (Math.abs(d) < SETTLED || d > 0 !== trim > 0) trim = 0;
+      const rate = g.rate * (1 + trim);
+      if (Math.abs(v.playbackRate - rate) > 0.002) v.playbackRate = rate;
       if (v.paused) v.play().catch(() => {});
+    };
+    /** The frame part `n` has its still taken from: any moment of its stretch at which it is whole in the picture. */
+    const frameOf = (p: Plan, n: number) => {
+      const i = stretch(p, n);
+      const ok = p.good[i];
+      const at = ok.length ? ok[Math.floor(unitRand(def.id, n, 20) * ok.length)] : p.shot[i];
+      return { n, i, t: Math.min(mod(p.segs[i].a + at, p.D), p.D - 0.05) };
+    };
+    /** Stand the clip on one frame. */
+    const stand = (t: number, D: number) => {
+      if (!v.paused) v.pause();
+      if (!v.seeking && Math.abs(lag(t, v.currentTime, D)) > 0.03) v.currentTime = t;
     };
 
     const mirror = (b: Box): Box => (flip ? { ...b, x: 1 - b.x - b.w } : b);
@@ -356,15 +541,14 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
 
     // -- drawing, in the picture's own 960 x 540; `px` is how many of those make one screen pixel
     let px = 2;
-    const drawPart = (part: Seen, j: Verdict) => {
-      const bx = part.box.x * W;
-      const by = part.box.y * H;
-      const bw = part.box.w * W;
-      const bh = part.box.h * H;
-      const c = j.ok ? '#ffffff' : RED;
+    const corners = (b: Box, color: string, weight: number) => {
+      const bx = b.x * W;
+      const by = b.y * H;
+      const bw = b.w * W;
+      const bh = b.h * H;
       const L = clamp(Math.min(bw, bh) * 0.24, 6 * px, 20 * px);
-      ctx.strokeStyle = c;
-      ctx.lineWidth = (j.ok ? 1.5 : 2.25) * px;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = weight * px;
       ctx.beginPath();
       for (const [cx, cy, dx, dy] of [[bx, by, 1, 1], [bx + bw, by, -1, 1], [bx, by + bh, 1, -1], [bx + bw, by + bh, -1, -1]] as const) {
         ctx.moveTo(cx + dx * L, cy);
@@ -372,6 +556,23 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
         ctx.lineTo(cx, cy + dy * L);
       }
       ctx.stroke();
+    };
+    /** The read running down a box: a line with a little light behind it. `f` is how far down, 0 to 1. */
+    const sweep = (x: number, y: number, w: number, h: number, f: number) => {
+      const at = y + h * clamp(f, 0, 1);
+      const tail = Math.min(h * 0.4, at - y);
+      if (tail > 0) {
+        const gr = ctx.createLinearGradient(0, at - tail, 0, at);
+        gr.addColorStop(0, 'rgba(255,255,255,0)');
+        gr.addColorStop(1, 'rgba(255,255,255,0.3)');
+        ctx.fillStyle = gr;
+        ctx.fillRect(x, at - tail, w, tail);
+      }
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(x, at - 0.75 * px, w, 1.5 * px);
+    };
+    const drawPart = (part: Seen, j: Verdict) => {
+      corners(part.box, j.ok ? '#ffffff' : RED, j.ok ? 1.5 : 2.25);
       if (!j.ok) {
         // the flaw itself
         const s = part.spot;
@@ -380,8 +581,20 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
         ctx.fillStyle = 'rgba(226,38,28,0.16)';
         ctx.fillRect(s.x * W, s.y * H, s.w * W, s.h * H);
       }
+      tag(part.box, `${j.label}  ${j.score.toFixed(2)}`, j.ok ? 'rgba(12,14,16,0.74)' : RED);
+    };
+    /** A still the model has not answered for yet: the window is on the part and the read runs down it. */
+    const drawReading = (part: Seen, f: number) => {
+      const b = part.box;
+      corners(b, '#ffffff', 1.5);
+      sweep(b.x * W, b.y * H, b.w * W, b.h * H, f);
+      tag(b, 'classifying', 'rgba(12,14,16,0.74)');
+    };
+    const tag = (b: Box, text: string, ground: string) => {
       if (px > 4.8) return; // too small on screen to letter
-      const text = `${j.label}  ${j.score.toFixed(2)}`;
+      const bx = b.x * W;
+      const by = b.y * H;
+      const bh = b.h * H;
       const fs = 10.5 * px;
       ctx.font = `600 ${fs}px 'IBM Plex Mono', ui-monospace, monospace`;
       const tw = ctx.measureText(text).width + 10 * px;
@@ -390,7 +603,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       // above the part; under it when the top of the picture is in the way
       let ty = by - th - 3 * px;
       if (ty < (compact ? 4 : 30) * px) ty = by + bh + 3 * px + th < H - 34 * px ? by + bh + 3 * px : by + 3 * px;
-      ctx.fillStyle = j.ok ? 'rgba(12,14,16,0.74)' : RED;
+      ctx.fillStyle = ground;
       ctx.fillRect(tx, ty, tw, th);
       ctx.fillStyle = '#fff';
       ctx.textBaseline = 'middle';
@@ -424,43 +637,120 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
 
     // -- image model: one still per part
     let shotUnit: number | null = null;
+    let shotAt = -1e9;
     let still: Seen[] = [];
     let flashAt = -1e9;
+    let want: { n: number; i: number; t: number } | null = null;
+    // A station's sheet keeps this still and the one before it, so the new one can push the old one
+    // out. A tile on the camera wall draws straight into its picture.
+    const strip = image && !compact;
+    const blank = () => {
+      const c = document.createElement('canvas');
+      c.width = W;
+      c.height = H;
+      return c;
+    };
+    let cur = strip ? blank() : null;
+    let old = strip ? blank() : null;
+    let slid = false; // this still pushed another out
+    let settled = false; // and has come to rest in the picture
+    let slideMs = SLIDE;
+    let thinkMs = THINK;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const thumb = document.createElement('canvas');
     thumb.width = 192;
     thumb.height = 108;
     const thctx = thumb.getContext('2d')!;
+    // the row of last parts gets a part once its verdict is in
+    let pending: Shot | null = null;
+    const file = () => {
+      if (!pending) return;
+      const shot = pending;
+      pending = null;
+      setShots((x) => [shot, ...x.filter((y) => y.n !== shot.n)].slice(0, 6));
+    };
     const takeStill = (now: number, unit: number, parts: Seen[]) => {
-      const sc = stillRef.current;
-      const s2 = sc?.getContext('2d');
-      if (!sc || !s2) return;
+      const target = strip ? old : stillRef.current;
+      const s2 = target?.getContext('2d');
+      if (!target || !s2) return;
+      file(); // the last part is answered for before the next picture is taken
+      // the still is of one part: the one this stretch of the clip belongs to, else the biggest in view
+      const main = parts.find((x) => x.unit === unit) ?? parts.slice().sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0] ?? looseAt(unit);
+      // this device's camera is pointed at something new each time as it is
+      const line = opts.current.source === 'line';
+      const pose = line ? poseOf(def.id, unit, main.box) : LEVEL;
       s2.save();
+      if ('filter' in s2) s2.filter = pose.filter;
+      s2.translate(pose.ax + pose.tx, pose.ay + pose.ty);
+      s2.rotate(pose.rot);
+      s2.scale(pose.s, pose.s);
+      s2.translate(-pose.ax, -pose.ay);
       if (flip) {
         s2.translate(W, 0);
         s2.scale(-1, 1);
       }
       s2.drawImage(v, 0, 0, W, H);
       s2.restore();
-      // the still is of one part: the one this stretch of the clip belongs to, else the biggest in view
-      const main = parts.find((x) => x.unit === unit) ?? parts.slice().sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0] ?? looseAt(unit);
-      still = [{ ...main, unit, id: unit }];
+      if (pose.shade > 0) {
+        const dx = Math.cos(pose.lit) * W * 0.5;
+        const dy = Math.sin(pose.lit) * H * 0.5;
+        const gr = s2.createLinearGradient(W / 2 - dx, H / 2 - dy, W / 2 + dx, H / 2 + dy);
+        gr.addColorStop(0, `rgba(255,244,228,${(pose.shade * 0.5).toFixed(3)})`);
+        gr.addColorStop(0.5, 'rgba(255,244,228,0)');
+        gr.addColorStop(0.5, 'rgba(6,10,18,0)');
+        gr.addColorStop(1, `rgba(6,10,18,${pose.shade.toFixed(3)})`);
+        s2.fillStyle = gr;
+        s2.fillRect(0, 0, W, H);
+      }
+      const box = place(pose, main.box);
+      still = [{ box: line ? windowOf(def.id, unit, box) : box, spot: place(pose, main.spot), unit, id: unit }];
+      const s = useSim.getState();
+      if (shotRef.current) shotRef.current.textContent = fmtClock(s.clock0 + s.t * 1000);
+      if (!strip) {
+        shotUnit = unit;
+        flashAt = now;
+        return;
+      }
+      [cur, old] = [old, cur];
+      slid = shotUnit != null;
+      settled = false;
       shotUnit = unit;
-      flashAt = now;
-      if (compact) return;
+      shotAt = now;
+      // on a fast line the picture and the read make room for the next part
+      const rate = unitAt(def.id).rate;
+      const cycle = rate > 0 ? 1000 / rate : 1e9;
+      slideMs = calm ? 0 : Math.min(SLIDE, cycle * 0.12);
+      thinkMs = Math.min(THINK, cycle * 0.2);
       // the gallery keeps the part itself, with a little room round it
-      const b = main.box;
+      const b = still[0].box;
       const cw = clamp(Math.max(b.w * 1.5, b.h * 1.5), 0.3, 1);
       const cx = clamp(b.x + b.w / 2 - cw / 2, 0, 1 - cw);
       const cy = clamp(b.y + b.h / 2 - cw / 2, 0, 1 - cw);
-      thctx.drawImage(sc, cx * W, cy * H, cw * W, cw * H, 0, 0, thumb.width, thumb.height);
-      const j = judge(unit);
-      const url = thumb.toDataURL('image/jpeg', 0.7);
-      setShots((x) => [{ n: unit, url, ...j }, ...x.filter((y) => y.n !== unit)].slice(0, 6));
+      thctx.drawImage(target, cx * W, cy * H, cw * W, cw * H, 0, 0, thumb.width, thumb.height);
+      pending = { n: unit, url: thumb.toDataURL('image/jpeg', 0.7), ...judge(unit) };
     };
-    const drawInset = () => {
-      const sc = stillRef.current;
+    /** The picture itself: the new still pushing the last one out, then at rest. `e` is how far in it is, 0 to 1. */
+    const paintStill = (e: number) => {
+      if (!cur || !old || (settled && e >= 1)) return;
+      const s2 = stillRef.current?.getContext('2d');
+      if (!s2) return;
+      settled = e >= 1;
+      if (settled) {
+        s2.drawImage(cur, 0, 0);
+        return;
+      }
+      // in from the left, the way the row of last parts under the picture moves along
+      const x = W - Math.round(W * (1 - e) ** 3);
+      s2.drawImage(old, x, 0);
+      s2.drawImage(cur, x - W, 0);
+      // the edge between one frame and the next
+      s2.fillStyle = '#0c0e10';
+      s2.fillRect(x - 5, 0, 10, H);
+    };
+    /** What the model is given: the part cut out of the still. While it is being read, `f` is how far the read has come. */
+    const drawInset = (f: number | null) => {
       const main = still[0];
-      if (!sc || !main) return;
+      if (!cur || !main) return;
       const b = main.box;
       const side = clamp(Math.max(b.w * W, b.h * H) * 1.2, 90, H);
       const sx = clamp((b.x + b.w / 2) * W - side / 2, 0, W - side);
@@ -469,11 +759,13 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       // on the side of the picture the part is not on
       const dx = b.x + b.w / 2 > 0.5 ? 12 * px : W - S - 12 * px;
       const dy = (H - S) / 2 - 4 * px;
-      ctx.drawImage(sc, sx, sy, side, side, dx, dy, S, S);
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1 * px;
+      ctx.drawImage(cur, sx, sy, side, side, dx, dy, S, S);
+      if (f != null) sweep(dx, dy, S, S, f);
+      const bad = f == null && !judge(main.id).ok;
+      ctx.strokeStyle = bad ? RED : '#fff';
+      ctx.lineWidth = (bad ? 2 : 1) * px;
       ctx.strokeRect(dx, dy, S, S);
-      ctx.fillStyle = 'rgba(12,14,16,0.78)';
+      ctx.fillStyle = bad ? RED : 'rgba(12,14,16,0.78)';
       ctx.fillRect(dx - 0.5 * px, dy + S, S + px, 14 * px);
       ctx.fillStyle = '#fff';
       ctx.font = `${8.5 * px}px 'IBM Plex Mono', ui-monospace, monospace`;
@@ -486,6 +778,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
     let lastSync = 0;
     let lastMeasure = -1e9;
     let lastUnit: number | null = null;
+    let lastStretch = -1;
     let unitTick = false;
 
     const frame = (now: number) => {
@@ -499,29 +792,56 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       const ready = v.readyState >= 2 && v.videoWidth > 0;
       if (now - lastMeasure > 500) {
         lastMeasure = now;
-        px = W / Math.max(60, canvas.clientWidth);
+        const shown = Math.max(60, canvas.clientWidth);
+        px = W / shown;
+        // the marks get as many pixels as they are shown at, and no more: less to draw and to put on screen
+        const w = clamp(Math.round((shown * (window.devicePixelRatio || 1)) / 16) * 16, 240, W);
+        if (Math.abs(w - canvas.width) > canvas.width * 0.2) {
+          canvas.width = w;
+          canvas.height = Math.round((w * H) / W);
+          ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+          fresh = true;
+        }
       }
 
-      // keep the clip in step with the line
-      const g = p && v.readyState >= 1 ? aim(p, u) : null;
-      if (g && now - lastSync > 110) {
-        lastSync = now;
-        drive(g, p!.D);
+      let g: Aim | null = null;
+      if (image) {
+        // nobody watches the clip in this mode: it stands on the frame the next still will be of
+        if (!p || v.readyState < 1) want = null;
+        else {
+          const n = shotUnit == null ? (u.f < DUE ? u.n - 1 : u.n) : shotUnit >= u.n ? u.n + 1 : u.n;
+          if (want?.n !== n) want = frameOf(p, n);
+          if (now - lastSync > 110) {
+            lastSync = now;
+            stand(want.t, p.D);
+          }
+        }
+      } else {
+        // keep the clip where it should be; a change of stretch is acted on at once, so a cut lands on its frame
+        g = p && v.readyState >= 1 ? aim(p, u) : null;
+        if (g && (now - lastSync > 110 || g.i !== lastStretch)) {
+          lastSync = now;
+          lastStretch = g.i;
+          drive(g, p!.D);
+        }
       }
       const mt = frameT ?? v.currentTime;
+      // the part in the picture: the one the clip is on, which is the line's own where the two keep step
+      const n = g?.n ?? u.n;
 
-      if (u.n !== lastUnit) {
+      if (n !== lastUnit) {
         if (lastUnit != null) unitTick = true;
-        lastUnit = u.n;
-        if (unitRef.current) unitRef.current.textContent = `part ${u.n}`;
+        lastUnit = n;
+        if (unitRef.current) unitRef.current.textContent = `part ${n}`;
       }
       if (clockRef.current) clockRef.current.textContent = fmtClock(s.clock0 + s.t * 1000 + (now % 500), true);
       if (confRef.current) confRef.current.textContent = r.conf.toFixed(3);
 
-      // the pixels against what the last frames predicted
-      const heat = !image && opts.current.marks && px < 4.4;
+      // The pixels against what the last frames predicted. Reading the picture back costs a stall each
+      // time, so only a station's sheet does it; a tile on the camera wall is too small to show it anyway.
+      const heat = !image && !compact && opts.current.marks && px < 4.4;
       const gridDue = now - lastGrid > 80;
-      if (gridDue && ready && (heat || !p || !compact)) {
+      if (gridDue && ready && (!compact || !p)) {
         lastGrid = now;
         try {
           sctx.drawImage(v, 0, 0, GW, GH);
@@ -537,6 +857,10 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
           }
           primed = true;
           mean = sum / N;
+          // The error takes a few samples to build up after the picture opens, so those set the level.
+          // Then the plain average, so it is right within a second, and a slow-moving one after that.
+          const share = Math.max(0.015, 1 / Math.max(1, ++sampled - 6));
+          usual = usual * (1 - share) + mean * share;
         } catch {
           /* frame not readable yet */
         }
@@ -548,27 +872,48 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       let parts: Seen[] = [];
       if (image) {
         if (ready && !v.seeking) {
-          const here = () => (tracked ? partsAt(p!, mt, g?.i ?? p!.segOf(mt), u.n) : []);
-          if (shotUnit == null) {
-            // straight away, so there is a picture: the part that has passed its place in front of the camera
-            takeStill(now, g && g.at < p!.shot[g.i] - 0.05 ? u.n - 1 : u.n, here());
-          } else if (u.n !== shotUnit && (!g || (g.at >= p!.shot[g.i] - 0.05 && Math.abs(lag(g.target, mt, p!.D)) < 0.3))) {
-            takeStill(now, u.n, here());
-          }
+          if (want && p) {
+            // The clip is on the frame. The first still is taken straight away, so there is a picture
+            // (of the part before, when this one has only just arrived); after that, one as each part comes in.
+            const there = v.paused && Math.abs(lag(want.t, v.currentTime, p.D)) < 0.06;
+            if (there && (want.n < u.n || (want.n === u.n && (shotUnit == null || u.f >= DUE)))) {
+              takeStill(now, want.n, tracked ? partsAt(p, v.currentTime, want.i, want.n) : []);
+            }
+          } else if (!line && u.n !== shotUnit) takeStill(now, u.n, []);
         }
         parts = still;
-      } else if (tracked) parts = partsAt(p!, mt, g?.i ?? p!.segOf(mt), u.n);
-      else if (ready) parts = [looseAt(u.n)];
+      } else if (tracked) parts = partsAt(p!, mt, g?.i ?? p!.segOf(mt), n);
+      else if (ready) parts = [looseAt(n)];
 
-      ctx.clearRect(0, 0, W, H);
-      if (opts.current.marks) {
-        const judged = parts.map((part) => ({ part, j: judge(part.id) }));
-        if (heat) drawHeat(now, gain, judged.filter((x) => !x.j.ok).map((x) => x.part));
-        for (const x of judged) drawPart(x.part, x.j);
+      // on a station's sheet a still arrives, is read, and only then has a verdict
+      const since = now - shotAt;
+      const arrive = strip && slid ? slideMs : 0;
+      const sliding = strip && since < arrive;
+      const read = strip && !sliding && since < arrive + thinkMs ? (since - arrive) / thinkMs : null;
+      if (strip) {
+        paintStill(sliding ? since / arrive : 1);
+        if (!sliding && read == null) file();
+      }
+      // The marks on the live picture are redrawn when the picture changes, once per frame of the clip
+      // and not once per frame of the screen. They move with the picture, and a hall of cameras costs
+      // half as much to draw. A picture that is standing still is redrawn a few times a second.
+      const paint = image || !vfc || fresh || now - lastPaint > 250;
+      if (paint) {
+        fresh = false;
+        lastPaint = now;
+        ctx.clearRect(0, 0, W, H);
+        if (opts.current.marks && !sliding) {
+          if (read != null) for (const part of parts) drawReading(part, read);
+          else {
+            const judged = parts.map((part) => ({ part, j: judge(part.id) }));
+            if (heat) drawHeat(now, gain, judged.filter((x) => !x.j.ok).map((x) => x.part));
+            for (const x of judged) drawPart(x.part, x.j);
+          }
+        }
       }
       if (image) {
         if (!compact) {
-          if (opts.current.marks) drawInset();
+          if (opts.current.marks && !sliding) drawInset(read);
           // how long until the next part
           ctx.fillStyle = 'rgba(255,255,255,0.7)';
           ctx.fillRect(0, H - 2.5 * px, W * u.f, 2.5 * px);
@@ -584,7 +929,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       // error trace under the picture, with a tick each time the next part arrives
       const tc = traceRef.current;
       if (!gridDue || !tc || !tctx) return;
-      trace.push({ e: Math.min(1, (mean / 14) * gain), tick: unitTick });
+      trace.push({ e: Math.min(1, (mean / Math.max(3, usual)) * 0.36 * gain), tick: unitTick });
       unitTick = false;
       if (trace.length > TRACE) trace.shift();
       const tw = tc.width;
@@ -614,12 +959,22 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
   // a new station or method starts its gallery again
   useEffect(() => setShots([]), [stationId, mode]);
 
+  // a part joining the row moves the whole row one place along
+  const newest = shots[0]?.n;
+  useEffect(() => {
+    const row = rowRef.current;
+    const first = row?.firstElementChild as HTMLElement | null;
+    if (!row || !first || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const step = first.offsetWidth + 4;
+    for (const li of row.children) li.animate([{ transform: `translateX(${-step}px)` }, { transform: 'none' }], { duration: 340, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' });
+  }, [newest]);
+
   if (compact) {
     return (
       <div className={`feed-pic compact ${image ? 'img' : ''}`}>
         <video ref={videoRef} muted loop playsInline className={flip ? 'flip' : ''} />
         {image && <canvas ref={stillRef} className="still" width={W} height={H} />}
-        <canvas ref={overlayRef} width={W} height={H} />
+        <canvas ref={overlayRef} width={W / 2} height={H / 2} />
         <div className="feed-hud h-tl mono">
           <b>{camId(def)}</b>
           {!image && <i className="rec" />}
@@ -640,7 +995,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
           <span>{source === 'device' ? 'device camera' : def.code} · <span ref={unitRef} /></span>
         </div>
         <div className="feed-hud h-tr mono">
-          {image ? <span>one still per part</span> : <><i className="rec" /><span ref={clockRef} /></>}
+          {image ? <><span>still</span><span ref={shotRef} /></> : <><i className="rec" /><span ref={clockRef} /></>}
         </div>
         <div className="feed-hud h-bl mono">
           <span>conf</span>
@@ -659,7 +1014,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       {image ? (
         <div className="feed-shots">
           <span className="ff-l">Last parts<small className="mono">one still each · judged one at a time</small></span>
-          <ol>
+          <ol ref={rowRef}>
             {shots.map((x) => (
               <li key={x.n} className={x.ok ? '' : 'bad'}>
                 <img src={x.url} alt="" />

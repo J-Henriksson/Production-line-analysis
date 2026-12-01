@@ -74,7 +74,8 @@ export function feedManifest() {
   return manifest;
 }
 
-export const feedUrl = (key: FeedKey, ext: 'mp4' | 'jpg') => `${import.meta.env.BASE_URL}feeds/${key}.${ext}`;
+/** A clip or its poster. `small` is the half-size copy of the clip, frame for frame the same, for a tile on the camera wall. */
+export const feedUrl = (key: FeedKey, ext: 'mp4' | 'jpg', small = false) => `${import.meta.env.BASE_URL}feeds/${key}${small && ext === 'mp4' ? '-sm' : ''}.${ext}`;
 
 /** One tracked part in a clip: `[t, x, y, w, h]` keys (clip seconds, then a box as shares of the frame), drawn from the first key to the last. */
 export interface ClipObject {

@@ -1,7 +1,8 @@
 # Camera-feed clip credits
 
 Clips come from Pexels and ConveyorAD. Pexels and CC0 clips are credited here as a courtesy. Clips were trimmed, scaled to 960x540, stripped of
-audio and re-encoded (H.264). `thermal-oven` and `thermal-test` are **recoloured derivatives** (false-colour
+audio and re-encoded (H.264, a keyframe every 15 frames and no B-frames, so the player can jump to any part's footage at once). Each has a
+half-size copy, `<key>-sm.mp4` (480x270, the same frames at the same times), which the camera tiles on the map play. `thermal-oven` and `thermal-test` are **recoloured derivatives** (false-colour
 "thermal camera" look made with ffmpeg) and do not show real temperature data.
 
 Authors without a Pexels username are listed by profile handle (pexels.com/@handle) with their display name.
