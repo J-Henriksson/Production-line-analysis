@@ -201,6 +201,8 @@ flowchart LR
 
 **VLM suggests a label → Operator confirms or corrects → Image and reviewed label feed detector training**
 
+**Learn from ordinary production footage.** We could use unlabelled footage from the line to adapt a vision model to its parts, lighting and camera angles. Operator-reviewed examples would then teach the detector which defects to flag. [NVIDIA's circuit-board example](https://developer.nvidia.com/blog/optimizing-semiconductor-defect-classification-with-generative-ai-and-vision-foundation-models/)
+
 Open a station to see the inspection evidence alongside the machine readings.
 
 <p align="center">
