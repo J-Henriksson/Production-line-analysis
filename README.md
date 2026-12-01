@@ -327,6 +327,8 @@ Not every station needs a camera. The **Inspection plan** page is the plant's co
 
 **Suggest a plan** picks, for each station, the method whose expected yearly saving beats its cost by the most. The saving is based on the station's throughput, the flaw rate, how much of a flaw that method sees on that kind of equipment, and how much a flaw costs if it gets past this station to the next inspection gate. Every assumption is editable at the bottom of the page. The method and the limit can also be set at the top of each station's sheet, where choosing a method switches the view to that method's own, and the case file says where the current plan catches the incident.
 
+**The yearly figures are each station's own, and they move.** A station's defect rate is its share of the plant-wide rate, worked out every couple of seconds from what its own inspection flags on the line: its normal running, weighed with the last two minutes. So an incident raises that station's bad parts and what its inspection avoids while it lasts. A method's price is for a station of typical throughput; the share of it that is compute, or an inspector's time, follows the parts the station is handling. A rate typed in, or loaded from Databricks, stands as it is. The plant-wide totals the demo quotes are the plan's model on its default assumptions, and do not move with the line ([`src/sim/planLive.ts`](src/sim/planLive.ts)).
+
 The plan is kept in the browser. `?policy=default` starts from the default plan, for recording a demo.
 
 ## From alert to root cause

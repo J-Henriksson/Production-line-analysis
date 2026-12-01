@@ -20,6 +20,7 @@ import { cachedFeedback, draftReply, loadFeedback, readMail } from '../agent/fee
 import { selectStation } from '../map/dynamic';
 import { fmtSEK } from '../sim/money';
 import { thrOf, usePolicy } from '../sim/policy';
+import { useLiveAssumptions } from '../sim/planLive';
 import { incidentForStation, useSim } from '../sim/store';
 import { useUI } from '../sim/ui';
 import { nextCheck } from '../video/MethodViews';
@@ -44,8 +45,8 @@ interface Draft {
 }
 let drafts: Record<string, Draft | null> = {}; // null: being written
 
-export const EXAMPLES = [
 /** Mails a customer could send today, short enough to be typed in while the room watches. */
+export const EXAMPLES = [
   { label: 'German', text: 'Guten Tag,\nunsere neue PMP-400 vibriert bei voller Drehzahl so stark, dass die ganze Rohrleitung mitzittert. Fundament und Lager haben wir geprüft. Was können wir tun?\n\nMarkus Brandt, Hansa Gebäudetechnik' },
   { label: 'Swedish', text: 'Hej,\nvår nya PMP-300 läcker vid axeltätningen efter bara två veckor, och det står vatten på golvet varje morgon. Kan ni skicka en tekniker?\n\nKarin Holmgren, Bergslagen Fjärrvärme' },
   { label: 'Norwegian', text: 'Hei,\nlakken flasser av pumpehuset på vår PMP-200 etter bare tre uker, og det ruster under. Pumpen står innendørs. Kan dere ordne dette?\n\nOla Myklebust, Nordfjord Fjernvarme' },
@@ -345,10 +346,10 @@ function Reading({ f, reply, onReply }: { f: Feedback; reply: Draft | null | und
           <div>
             <dt>Pump</dt>
             <dd>
-              {f.serial}
               {f.product && <><b>{f.product}</b> · </>}
-              {f.step === 'shaft seal pressing' && f.lot && <span className="cu-dim"> · seal lot {f.lot}{f.supplier ? ` from ${f.supplier}` : ''}</span>}
+              {f.serial}
               {shipped && <span className="cu-dim"> · shipped {day(shipped)}</span>}
+              {f.step === 'shaft seal pressing' && f.lot && <span className="cu-dim"> · seal lot {f.lot}{f.supplier ? ` from ${f.supplier}` : ''}</span>}
             </dd>
           </div>
         )}
@@ -360,7 +361,6 @@ function Reading({ f, reply, onReply }: { f: Feedback; reply: Draft | null | und
         )}
       </dl>
 
-      <section className="cu-reply">
       <div className="cu-text">
         {paragraphs(f.text).map((p, i) => <p key={i}>{p}</p>)}
         {f.en !== f.text && (
@@ -371,6 +371,7 @@ function Reading({ f, reply, onReply }: { f: Feedback; reply: Draft | null | und
         )}
       </div>
 
+      <section className="cu-reply">
         <header>
           <h3>Reply{reply?.written && lang ? ` in ${lang}` : ''}</h3>
           {reply && <button className="btn line sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}
@@ -393,7 +394,7 @@ function Reading({ f, reply, onReply }: { f: Feedback; reply: Draft | null | und
 /** The station in question: what customers say about it, what watches it today, and where to start. */
 function Station({ g, say }: { g: Group; say?: string }) {
   const plan = usePolicy((s) => s.plan);
-  const assumptions = usePolicy((s) => s.assumptions);
+  const assumptions = useLiveAssumptions(); // the same reading of the line the plan page suggests from
   const thr = usePolicy((s) => (g.def ? thrOf(g.def.id, s) : 0));
   const incidents = useSim((s) => s.incidents);
   const def = g.def;

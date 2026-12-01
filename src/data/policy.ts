@@ -147,6 +147,8 @@ export interface Assumptions {
   rates: Record<string, number>;
   /** Where the per-station rates came from, for the label on the page. */
   ratesFrom: { source: 'databricks' | 'edited'; at: string; stations: number } | null;
+  /** How many parts each station is handling against a typical station (1 = typical), where the line is being read (sim/planLive.ts). */
+  load?: Record<string, number>;
 }
 
 export const DEFAULT_ASSUMPTIONS: Assumptions = {
@@ -185,8 +187,23 @@ export function valuePerCatch(def: StationDef, a: Assumptions) {
   return Math.max(0, later - here);
 }
 
-/** Flaws per million parts at this station: its own measured or typed-in rate, else the default. */
+/** Flaws per million parts at this station: its own rate (typed in, measured, or read off the line), else the plant-wide one. */
 export const rateOf = (def: StationDef, a: Assumptions) => a.rates?.[def.id] ?? a.flawsPerMillion;
+
+/**
+ * The share of a method's yearly price that is there however many parts pass: the hardware, its
+ * mounting, keeping the model up. The rest is compute, or an inspector's time, per part.
+ */
+const FIXED_SHARE: Record<Method, number> = { video: 0.55, image: 0.65, acoustic: 0.75, sensor: 0.9, manual: 0.4, none: 1 };
+
+/**
+ * What a method costs at this station a year. Its price is for a station of typical throughput;
+ * where the line is being read, the per-part share follows what the station actually handles.
+ */
+export function costOf(def: StationDef, m: Method, a: Assumptions) {
+  const load = a.load?.[def.id];
+  return a.costs[m] * (load == null ? 1 : FIXED_SHARE[m] + (1 - FIXED_SHARE[m]) * load);
+}
 
 export const unitsPerYear = (def: StationDef, a: Assumptions) => def.uph * a.hours;
 
@@ -205,7 +222,7 @@ export function breakdown(def: StationDef, m: Method, a: Assumptions) {
   const g = nextGate(def);
   const later = g ? (1 - NEXT_MISSES) * g.value * SCRAP + NEXT_MISSES * a.fieldCost : a.fieldCost;
   const perCatch = Math.max(0, later - here);
-  return { units, rate, bad, detect, caught, here, later, perCatch, next: g, saved: caught * perCatch, cost: a.costs[m] };
+  return { units, rate, bad, detect, caught, here, later, perCatch, next: g, saved: caught * perCatch, cost: costOf(def, m, a) };
 }
 
 /** Expected SEK per year this station's method saves, before its own cost. */
@@ -224,7 +241,7 @@ export function suggest(def: StationDef, a: Assumptions): Suggestion {
   if (def.machineOnly) return best;
   for (const m of METHODS) {
     if (m.id === 'none') continue;
-    const net = savedPerYear(def, m.id, a) - a.costs[m.id];
+    const net = savedPerYear(def, m.id, a) - costOf(def, m.id, a);
     if (net > best.net) best = { method: m.id, net };
   }
   return best;
@@ -253,7 +270,7 @@ export function planTotals(plan: Plan, a: Assumptions): PlanTotals {
     const p = plan[s.id];
     if (!p || p.method === 'none') continue;
     inspected++;
-    spend += a.costs[p.method];
+    spend += costOf(s, p.method, a);
     saved += savedPerYear(s, p.method, a);
   }
   return { spend, saved, inspected, stations };

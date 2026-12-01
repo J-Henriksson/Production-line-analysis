@@ -55,7 +55,8 @@ interface PolicyState extends Saved {
   /** Rates for many stations at once, such as those measured in Databricks. */
   setRates: (rates: Record<string, number>, source: 'databricks' | 'edited') => void;
   clearRates: () => void;
-  applySuggested: () => void;
+  /** Re-plans with these assumptions: the saved ones unless the page hands in its live reading of the line. */
+  applySuggested: (a?: Assumptions) => void;
   resetDefault: () => void;
 }
 
@@ -89,7 +90,7 @@ export const usePolicy = create<PolicyState>((set, get) => {
     setRates: (rates, source) =>
       commit({ assumptions: { ...get().assumptions, rates: { ...get().assumptions.rates, ...rates }, ratesFrom: { source, at: new Date().toISOString(), stations: Object.keys(rates).length } } }),
     clearRates: () => commit({ assumptions: { ...get().assumptions, rates: {}, ratesFrom: null } }),
-    applySuggested: () => commit({ plan: suggestedPlan(get().assumptions, get().plan), origin: 'suggested' }),
+    applySuggested: (a) => commit({ plan: suggestedPlan(a ?? get().assumptions, get().plan), origin: 'suggested' }),
     resetDefault: () => commit({ plan: defaultPlan(), offset: 0, assumptions: DEFAULT_ASSUMPTIONS, origin: 'default' }),
   };
 });

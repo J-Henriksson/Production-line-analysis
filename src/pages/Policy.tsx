@@ -3,16 +3,20 @@
 // The table is the plant's control plan. "Suggest a plan" picks, per station, the method whose
 // expected saving beats its price by the most. The case file shows, per incident, where the plan
 // catches it and what it would cost without that one check (PlanCatch below).
+//
+// Each station's defect rate and inspection cost are worked out from the line as it runs
+// (sim/planLive.ts), so the yearly figures in the table are that station's own and move with it.
 
 import { Fragment, useState } from 'react';
 import { HALLS, STATION_BY_ID, stationsOf, type StationDef } from '../data/plant';
 import { type Scenario } from '../data/scenarios';
 import {
   METHODS, METHOD_BY_ID, breakdown, caughtAt, rateOf, suggest, withoutStation,
-  type Catch, type Method,
+  type Assumptions as PlanAssumptions, type Catch, type Method,
 } from '../data/policy';
 import { onDatabricks, runQuery } from '../agent/dbx';
 import { usePolicy } from '../sim/policy';
+import { useLiveAssumptions } from '../sim/planLive';
 import { useUI } from '../sim/ui';
 import { fmtSEK } from '../panels/Rail';
 
@@ -58,6 +62,8 @@ export function PlanCatch({ sc, onOpen }: { sc: Scenario; onOpen?: () => void })
 
 export function Policy() {
   const s = usePolicy();
+  // the assumptions with every station's own rate and load, read off the line every couple of seconds
+  const live = useLiveAssumptions();
   const [hall, setHall] = useState<string>('all');
   const halls = HALLS.filter((h) => h.id !== 'U' && (hall === 'all' || h.id === hall));
 
@@ -81,7 +87,7 @@ export function Policy() {
           <div className="top-fill" />
           <span className="pl-origin">{s.origin === 'suggested' ? 'Suggested plan' : s.origin === 'edited' ? 'Edited plan' : 'Default plan'}</span>
           <button className="btn line sm" onClick={s.resetDefault}>Reset to default</button>
-          <button className="btn solid sm" onClick={s.applySuggested} title="For each station, the method whose expected saving beats its cost by the most, using each station's defect rate">Suggest a plan</button>
+          <button className="btn solid sm" onClick={() => s.applySuggested(live)} title="For each station, the method whose expected saving beats its cost by the most, using each station's defect rate">Suggest a plan</button>
         </header>
         <DbxRates />
         <table className="pl-t">
@@ -91,9 +97,9 @@ export function Policy() {
               <th className="num">Part value</th>
               <th>Method</th>
               <th className="num">Alert below</th>
-              <th className="num" title="Share of parts with a flaw at this station">Defect rate</th>
-              <th className="num">Bad parts /yr</th>
-              <th className="num">Cost /yr</th>
+              <th className="num" title="Share of parts with a flaw at this station, worked out from what its inspection flags on the line">Defect rate</th>
+              <th className="num" title="Parts a year × the defect rate">Bad parts /yr</th>
+              <th className="num" title="The method's price, with its per-part share following the parts this station handles">Cost /yr</th>
               <th className="num" title="Click a figure to see how it is worked out">Avoids /yr</th>
               <th>Suggested</th>
             </tr>
@@ -101,7 +107,9 @@ export function Policy() {
           {halls.map((h) => (
             <tbody key={h.id}>
               <tr className="pl-hall"><th colSpan={9}>Hall {h.id} · {h.name}</th></tr>
-              {stationsOf(h.id).filter((d) => !d.machineOnly).map((d) => <Row key={d.id} def={d} />)}
+              {stationsOf(h.id).filter((d) => !d.machineOnly).map((d) => (
+                <Row key={d.id} def={d} a={live} own={s.assumptions.rates?.[d.id] != null ? s.assumptions.ratesFrom?.source ?? 'edited' : null} />
+              ))}
             </tbody>
           ))}
         </table>
@@ -113,14 +121,14 @@ export function Policy() {
   );
 }
 
-function Row({ def }: { def: StationDef }) {
+/** `a`: the assumptions as the line stands. `own`: where this station's rate comes from when it is not read off the line. */
+function Row({ def, a, own }: { def: StationDef; a: PlanAssumptions; own: 'databricks' | 'edited' | null }) {
   const p = usePolicy((s) => s.plan[def.id]);
-  const a = usePolicy((s) => s.assumptions);
   const { setMethod, setStation, setRate } = usePolicy.getState();
   const [open, setOpen] = useState(false);
   const g = suggest(def, a);
   const b = breakdown(def, p.method, a);
-  const own = a.rates?.[def.id] != null;
+  const source = own === 'databricks' ? 'measured in Databricks' : own ? 'typed in' : 'worked out from the line, live';
   const same = g.method === p.method;
   return (
     <Fragment>
@@ -144,9 +152,9 @@ function Row({ def }: { def: StationDef }) {
           />
         </td>
         <td className="num">
-          <span className={`pl-rate ${own ? 'own' : ''}`} title={own ? (a.ratesFrom?.source === 'databricks' ? 'Measured in Databricks' : 'Typed in') : 'The default rate for every station'}>
+          <span className={`pl-rate ${own ? 'own' : ''}`} title={source[0].toUpperCase() + source.slice(1)}>
             <input
-              type="number" min={0} max={100} step={0.01} value={+(rateOf(def, a) / 1e4).toFixed(3)}
+              type="number" min={0} max={100} step={0.01} value={own ? +(rateOf(def, a) / 1e4).toFixed(3) : (rateOf(def, a) / 1e4).toFixed(3)}
               onChange={(e) => setRate(def.id, e.target.value === '' ? null : Math.max(0, Number(e.target.value)) * 1e4)}
             />
             <small>%</small>
@@ -166,7 +174,7 @@ function Row({ def }: { def: StationDef }) {
           <td colSpan={9}>
             <ol>
               <li><b className="mono">{Math.round(b.units).toLocaleString('sv-SE')}</b> parts a year <span>({def.uph} an hour × {a.hours.toLocaleString('sv-SE')} hours)</span></li>
-              <li>× <b className="mono">{(b.rate / 1e4).toFixed(3)} %</b> with a flaw <span>({own ? (a.ratesFrom?.source === 'databricks' ? 'measured in Databricks' : 'typed in') : 'the default rate'})</span> = <b className="mono">{Math.round(b.bad).toLocaleString('sv-SE')}</b> bad parts</li>
+              <li>× <b className="mono">{(b.rate / 1e4).toFixed(3)} %</b> with a flaw <span>({source})</span> = <b className="mono">{Math.round(b.bad).toLocaleString('sv-SE')}</b> bad parts</li>
               <li>× <b className="mono">{Math.round(b.detect * 100)} %</b> that a {METHOD_BY_ID[p.method].label.toLowerCase()} picks up at this kind of station = <b className="mono">{Math.round(b.caught).toLocaleString('sv-SE')}</b> caught here</li>
               <li>
                 × <b className="mono">SEK {Math.round(b.perCatch).toLocaleString('sv-SE')}</b> saved on each <span>
@@ -214,12 +222,12 @@ function DbxRates() {
         <b>Defect rates</b>{' '}
         {from
           ? from.source === 'databricks'
-            ? <>measured in Databricks for {from.stations} stations (last 30 days, <code>silver.station_quality_1m</code>); the rest use the default.</>
-            : <>typed in for {from.stations} stations; the rest use the default.</>
-          : <>every station uses the default of {(usePolicy.getState().assumptions.flawsPerMillion / 1e4).toFixed(3)} %. Load the measured rates, or type a station's own.</>}
+            ? <>measured in Databricks for {from.stations} stations (last 30 days, <code>silver.station_quality_1m</code>); the rest are worked out from the line.</>
+            : <>typed in for {from.stations} stations; the rest are worked out from the line.</>
+          : <>are worked out from the line as it runs: each station's follows what its own inspection flags, around a plant-wide {(usePolicy.getState().assumptions.flawsPerMillion / 1e4).toFixed(3)} %. Load the rates measured in Databricks, or type a station's own.</>}
         {st.msg && <span className={`pl-dbx-msg ${st.bad ? 'bad' : ''}`}> {st.msg}</span>}
       </div>
-      {from && <button className="btn line sm" onClick={clearRates}>Back to default rates</button>}
+      {from && <button className="btn line sm" onClick={clearRates}>Back to the line's rates</button>}
       <button className="btn line sm" disabled={!dbx || st.busy} onClick={load} title={dbx ? 'Runs server/queries/station_rates.sql on the SQL warehouse' : 'Runs on the Databricks App'}>
         {st.busy ? 'Reading…' : 'Load from Databricks'}
       </button>
@@ -239,14 +247,14 @@ function Assumptions() {
       </header>
       <div className="pl-ass">
         <label><span>Operating hours per year</span><input type="number" step={100} value={a.hours} onChange={(e) => setAssumptions({ hours: num(e.target.value) })} /></label>
-        <label><span>Default defect rate, % of parts</span><input type="number" step={0.01} value={+(a.flawsPerMillion / 1e4).toFixed(3)} onChange={(e) => setAssumptions({ flawsPerMillion: num(e.target.value) * 1e4 })} /></label>
+        <label><span>Plant-wide defect rate, % of parts</span><input type="number" step={0.01} value={+(a.flawsPerMillion / 1e4).toFixed(3)} onChange={(e) => setAssumptions({ flawsPerMillion: num(e.target.value) * 1e4 })} /></label>
         <label><span>Long-run cost of one bad part that reaches a customer (SEK)</span><input type="number" step={100} value={a.fieldCost} onChange={(e) => setAssumptions({ fieldCost: num(e.target.value) })} /></label>
         {METHODS.filter((m) => m.id !== 'none').map((m) => (
-          <label key={m.id}><span>{m.label}, SEK per station per year</span><input type="number" step={1000} value={a.costs[m.id]} onChange={(e) => setCost(m.id, num(e.target.value))} /></label>
+          <label key={m.id}><span>{m.label}, SEK a year at a typical station</span><input type="number" step={1000} value={a.costs[m.id]} onChange={(e) => setCost(m.id, num(e.target.value))} /></label>
         ))}
       </div>
       <p className="pl-foot">
-        A station's yearly saving is: parts a year × its defect rate = bad parts; × the share its method picks up = parts caught; × what each catch saves. A catch here costs half the part's value. Missed, it is caught at the next inspection gate at a higher part value, or 1 time in 10 it reaches a customer at the long-run cost above (warranty, a service visit or a rebuilt pump; a seal-kit swap alone is about SEK 1,800). Click any yearly figure in the table to see its sum. Defect rates can be measured in Databricks; how much each method picks up is engineering judgement, not measured data.
+        A station's yearly saving is: parts a year × its defect rate = bad parts; × the share its method picks up = parts caught; × what each catch saves. A catch here costs half the part's value. Missed, it is caught at the next inspection gate at a higher part value, or 1 time in 10 it reaches a customer at the long-run cost above (warranty, a service visit or a rebuilt pump; a seal-kit swap alone is about SEK 1,800). Click any yearly figure in the table to see its sum. A station's defect rate is its share of the plant-wide rate, worked out every couple of seconds from what its own inspection flags on the line: its normal running, weighed with the last two minutes. A method's price is for a station of typical throughput; the part of it that is compute, or an inspector's time, follows the parts the station is handling. Defect rates can also be measured in Databricks; how much each method picks up is engineering judgement, not measured data.
       </p>
     </section>
   );
