@@ -179,7 +179,7 @@ config:
 ---
 flowchart LR
   accTitle: Choosing a camera check and where a vision-language model helps
-  accDescr: OpenCV measures a visible feature, YOLOv8 locates known defects, and V-JEPA 2 supports checks where motion matters. YOLOv8 can send a flagged frame to a proposed vision-language model for an explanation. A new part with few labelled defects can use the same model with approved photos and work instructions to screen early units.
+  accDescr: OpenCV measures a visible feature, YOLOv8 locates known defects, and V-JEPA 2 supports checks where motion matters. A vision-language model can explain a frame flagged by YOLOv8. A new part with few labelled defects can use the same model with approved photos and work instructions to screen early units.
   check(["What does the station need to check?"])
   check --> measure["`**Measure a known feature**
   OpenCV tracks the press tool`"]
@@ -189,7 +189,7 @@ flowchart LR
   V-JEPA 2 + classifier checks seal motion`"]
   newPart["`**New part with few defect photos**
   Work instruction + approved photos`"]
-  still -->|Explain a flagged result| vlm["`**Vision-language model (proposed)**
+  still -->|Explain a flagged result| vlm["`**Vision-language model**
   Compares the part with the approved reference`"]
   newPart -->|Screen the first units| vlm
 ```
