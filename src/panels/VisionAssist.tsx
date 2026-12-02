@@ -1,5 +1,5 @@
-// The proposed vision workflow on a station's sheet (README, "Every node is a camera with a model
-// behind it"): the three kinds of camera check, a vision-language model that compares a flagged
+// The proposed vision workflow on a station's sheet (docs/guide.md, "Every node is a camera with a
+// model behind it"): the three kinds of camera check, a vision-language model that compares a flagged
 // part with the approved reference, the operator's review of its label, and the training data
 // that review builds.
 //

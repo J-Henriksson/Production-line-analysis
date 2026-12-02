@@ -1,7 +1,7 @@
 // What the proposed vision workflow says and shows, written out for the demo.
 //
-// Nothing here is computed by a model. The README's "Every node is a camera with a model behind it"
-// section describes the design: three kinds of camera check chosen by what makes the flaw visible,
+// Nothing here is computed by a model. The guide's "Every node is a camera with a model behind it"
+// section (docs/guide.md) describes the design: three kinds of camera check chosen by what makes the flaw visible,
 // a vision-language model (VLM) that compares a flagged part with the approved reference, an
 // operator who confirms or corrects the label, and a detector retrained on the reviewed examples.
 // This file is the script for that: per defect class, which check sees it and what the VLM would
