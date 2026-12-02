@@ -1,15 +1,15 @@
 // The detective agent: one interface, two backends.
 //
-//   offline  answers a fixed set of question types from the in-browser simulation, and shows the
-//            SQL a real backend would run. It is a stand-in so the UI can be built and demoed.
+//   offline  gives Genie's saved answer to a question that has one (saved.ts), and otherwise
+//            answers a fixed set of question types from the in-browser simulation.
 //   genie    POSTs the question to /api/ask. On Databricks, the app server forwards it to a Genie
 //            space over the gold tables (Conversation API) and returns the answer, the SQL Genie
 //            wrote and the result rows. See docs in databricks-mvp-plan.md §5.4 and §6.
 //
 // Genie is the default on a Databricks App URL (*.databricksapps.com); elsewhere, such as GitHub
 // Pages, it is offline. ?agent=genie or ?agent=offline overrides either way. If the endpoint fails,
-// the answer falls back to offline and says so. For the demo, Genie's answer to the first suggested
-// question is a saved one (saved.ts), shown after three seconds instead of Genie's 5 to 30.
+// the answer falls back to the simulation and says so. Genie's answer to the first suggested
+// question is a saved one on either backend, shown after three seconds instead of Genie's 5 to 30.
 
 import { offlineAnswer } from './offline';
 import { savedAnswer, savedPause } from './saved';
@@ -21,7 +21,7 @@ export interface AgentTable {
 
 export interface AgentReply {
   text: string;
-  /** The query that produced the figures. Genie returns this; offline shows what it would be. */
+  /** The query that produced the figures, as Genie wrote and ran it. An answer from the simulation has none. */
   sql?: string;
   table?: AgentTable;
   /** Unity Catalog tables the answer is drawn from. */
@@ -50,24 +50,31 @@ let genieConversation: string | undefined;
 
 export const agentBackend = wanted;
 
+/** The simulation's answer. It carries the query a backend would run for it; none ran, so none is shown. */
+function simulated(question: string, ctx: AgentContext): AgentReply {
+  const { sql: _notRun, ...r } = offlineAnswer(question, ctx);
+  return r;
+}
+
 export async function ask(question: string, ctx: AgentContext = {}): Promise<AgentReply> {
-  if (wanted() === 'genie') {
-    // a question whose answer was saved from Genie (saved.ts) comes back after a fixed pause
-    const saved = savedAnswer(question);
-    if (saved) {
-      await savedPause();
-      return saved;
-    }
+  const backend = wanted();
+  // a question whose answer was saved from Genie (saved.ts) comes back after a fixed pause
+  const saved = savedAnswer(question, backend === 'offline');
+  if (saved) {
+    await savedPause();
+    return saved;
+  }
+  if (backend === 'genie') {
     try {
       return await askGenie(question, ctx);
     } catch (err) {
-      const r = offlineAnswer(question, ctx);
+      const r = simulated(question, ctx);
       return { ...r, text: `${r.text}\n\n(Genie was not reachable, so this answer came from the offline stand-in: ${(err as Error).message})` };
     }
   }
   // a short pause so the offline answer feels like it went somewhere
   await new Promise((res) => setTimeout(res, 450 + Math.random() * 500));
-  return offlineAnswer(question, ctx);
+  return simulated(question, ctx);
 }
 
 /**

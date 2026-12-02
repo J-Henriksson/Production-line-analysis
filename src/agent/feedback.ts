@@ -7,12 +7,13 @@
 // the station shows as soon as it is known and the reply follows. A mail already in the inbox has
 // a reply saved from the same query (saved.ts), shown after three seconds.
 //
-// Elsewhere the list is the saved copy, and a new mail is read by a few keyword rules that stand
-// in for the model. The page says which of the two did the reading.
+// Elsewhere the list is the saved copy, with the same saved replies, and a new mail is read by a
+// few keyword rules that stand in for the model. The example mails have a saved translation and
+// reply as well; any other mail typed in there gets one fixed reply.
 
 import { fromRows, snapshotFeedback, type FeedbackSet } from '../data/feedback';
 import { onDatabricks, runQuery } from './dbx';
-import { SAVED_PAUSE, savedPause, savedReply } from './saved';
+import { SAVED_PAUSE, savedExample, savedPause, savedReply } from './saved';
 
 let cache: FeedbackSet | null = null;
 let reading: Promise<FeedbackSet> | null = null;
@@ -55,7 +56,7 @@ export interface MailReply {
   english: string;
   reply: string;
   ms: number;
-  /** False when Databricks was out of reach and the reply is the fixed one. */
+  /** False when there is neither Databricks nor a saved reply for this mail, and the reply is the fixed one. */
   written: boolean;
 }
 
@@ -78,23 +79,31 @@ export async function readMail(text: string): Promise<MailStep> {
 
 /**
  * The mail in English and a draft reply in the customer's language. A mail from the inbox (`id`)
- * gets the reply Databricks wrote for it earlier (saved.ts), after a fixed pause; one typed in is
- * written while you watch.
+ * gets the reply Databricks wrote for it earlier (saved.ts), after a fixed pause. One typed in is
+ * written while you watch on Databricks; elsewhere an example mail gets its saved translation and
+ * reply, and any other text the fixed reply.
  */
 export async function draftReply(text: string, id?: string): Promise<MailReply> {
+  const saved = id ? savedReply(id) : null;
+  if (saved) {
+    await savedPause();
+    return { english: text, reply: saved, ms: SAVED_PAUSE, written: true };
+  }
   if (onDatabricks()) {
-    const saved = id ? savedReply(id) : null;
-    if (saved) {
-      await savedPause();
-      return { english: text, reply: saved, ms: SAVED_PAUSE, written: true };
-    }
     try {
       const r = await runQuery('feedback_reply_one', { mail: text });
       return { english: cell(r, 'english'), reply: cell(r, 'reply'), ms: r.ms, written: true };
     } catch {
       /* fall through to the fixed reply */
     }
-  } else await pause(1300);
+  } else {
+    const example = savedExample(text);
+    if (example) {
+      await savedPause();
+      return { ...example, ms: SAVED_PAUSE, written: true };
+    }
+    await pause(1300);
+  }
   return { english: text, reply: 'Thank you for getting in touch. We are checking this pump against its production records, and a service engineer will contact you within one working day.', ms: 0, written: false };
 }
 

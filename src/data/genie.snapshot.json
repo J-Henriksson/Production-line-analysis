@@ -1,0 +1,378 @@
+[
+ {
+  "question": "Which part of the line has the most faults?",
+  "text": "The part of the line with the most faults is pump at station E4 (Final Visual Inspection), with 487 failed test results. In the visible result, station E4 (Final Visual Inspection) is the highest-fault point on the line.",
+  "sql": "WITH `station_faults` AS (\n  SELECT\n    `t`.`station_id`,\n    `s`.`name` AS `station_name`,\n    `s`.`part`,\n    COUNT(*) AS `fault_count`\n  FROM `team_road2air`.`mes`.`test_results` AS `t`\n  INNER JOIN `team_road2air`.`app`.`stations` AS `s`\n    ON `t`.`station_id` = `s`.`station_id`\n  WHERE `t`.`result` IS NOT NULL\n    AND `t`.`result` ILIKE '%fail%'\n    AND `t`.`station_id` IS NOT NULL\n    AND `s`.`station_id` IS NOT NULL\n    AND `s`.`name` IS NOT NULL\n    AND `s`.`part` IS NOT NULL\n  GROUP BY `t`.`station_id`, `s`.`name`, `s`.`part`\n), `ranked` AS (\n  SELECT\n    `part`,\n    `station_id`,\n    `station_name`,\n    `fault_count`,\n    RANK() OVER (ORDER BY `fault_count` DESC) AS `rnk`\n  FROM `station_faults`\n)\nSELECT\n  `part`,\n  `station_id`,\n  `station_name`,\n  `fault_count`\nFROM `ranked`\nWHERE `rnk` <= 1",
+  "sources": [
+   "team_road2air.mes.test_results",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which station has the highest number of faults?",
+   "What is the fault rate per part in the production line?",
+   "How do fault counts vary by station over the last month?"
+  ],
+  "table": {
+   "cols": [
+    "part",
+    "station_id",
+    "station_name",
+    "fault_count"
+   ],
+   "rows": [
+    [
+     "pump",
+     "E4",
+     "Final Visual Inspection",
+     487
+    ]
+   ]
+  }
+ },
+ {
+  "question": "What is the root cause?",
+  "text": "The strongest root-cause signal in the incident data points to supplier lot SL-2291: it has the highest lift (3.47) and a 11.3% failure rate versus 3.3% overall, across 62 units. Examples include:\n- Supplier lot SL-2291 — 11.3% failure rate, 3.47x overall, 62 units\n- Supplier lot SL-2314 — 9.5% failure rate, 2.93x overall, 21 units\n- Supplier lot SL-2315 — 5.2% failure rate, 1.59x overall, 348 units\n- Supplier lot SL-2280 — 4.9% failure rate, 1.50x overall, 205 units\n- Night shift — 4.4% failure rate, 1.35x overall, 638 units\nAcross the 10 ranked suspects shown, supplier lots dominate the top positions, which supports the issue being driven more by a specific lot than by a machine.",
+  "sql": "WITH `ranked` AS (\n  SELECT\n    `incident_id`,\n    `suspect_type`,\n    `suspect_id`,\n    `units`,\n    `fail_rate`,\n    `overall_rate`,\n    `lift`\n  FROM `team_road2air`.`gold`.`suspect_scores`\n  WHERE `incident_id` = 'INC-SEAL-01'\n    AND `suspect_type` IS NOT NULL\n    AND `suspect_id` IS NOT NULL\n    AND `lift` IS NOT NULL\n)\nSELECT\n  `r`.`suspect_type`,\n  `r`.`suspect_id`,\n  CASE WHEN `r`.`suspect_type` = 'machine' THEN `s`.`name` ELSE NULL END AS `station_name`,\n  `r`.`units`,\n  ROUND(`r`.`fail_rate` * 100, 1) AS `fail_rate_pct`,\n  ROUND(`r`.`overall_rate` * 100, 1) AS `overall_rate_pct`,\n  `r`.`lift`\nFROM `ranked` `r`\nLEFT JOIN `team_road2air`.`app`.`stations` `s`\n  ON `r`.`suspect_type` = 'machine'\n AND `r`.`suspect_id` = `s`.`station_id`\nORDER BY `r`.`lift` DESC, `r`.`fail_rate` DESC, `r`.`units` DESC\nLIMIT 10",
+  "sources": [
+   "team_road2air.gold.suspect_scores",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which suspect types and IDs have the highest lift values for the seal incident?",
+   "What are the top findings and evidence related to the seal incident?",
+   "Which stations downstream of the seal incident origin show the largest deviation in confidence from baseline?"
+  ],
+  "table": {
+   "cols": [
+    "suspect_type",
+    "suspect_id",
+    "station_name",
+    "units",
+    "fail_rate_pct",
+    "overall_rate_pct",
+    "lift"
+   ],
+   "rows": [
+    [
+     "supplier_lot",
+     "SL-2291",
+     "",
+     62,
+     11.3,
+     3.3,
+     3.47
+    ],
+    [
+     "supplier_lot",
+     "SL-2314",
+     "",
+     21,
+     9.5,
+     3.3,
+     2.93
+    ],
+    [
+     "supplier_lot",
+     "SL-2315",
+     "",
+     348,
+     5.2,
+     3.3,
+     1.59
+    ],
+    [
+     "supplier_lot",
+     "SL-2280",
+     "",
+     205,
+     4.9,
+     3.3,
+     1.5
+    ],
+    [
+     "supplier_lot",
+     "SL-2216",
+     "",
+     198,
+     4.5,
+     3.3,
+     1.4
+    ],
+    [
+     "shift",
+     "night",
+     "",
+     638,
+     4.4,
+     3.3,
+     1.35
+    ],
+    [
+     "supplier_lot",
+     "SL-2206",
+     "",
+     186,
+     4.3,
+     3.3,
+     1.32
+    ],
+    [
+     "supplier_lot",
+     "SL-2237",
+     "",
+     190,
+     4.2,
+     3.3,
+     1.29
+    ],
+    [
+     "supplier_lot",
+     "SL-2267",
+     "",
+     233,
+     3.9,
+     3.3,
+     1.19
+    ],
+    [
+     "supplier_lot",
+     "SL-2297",
+     "",
+     107,
+     3.7,
+     3.3,
+     1.15
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which machine is in the worst condition?",
+  "text": "The machine in the worst condition is station B2 (CNC Lathe M7), with an average health index of 0.9508361728395032. In this result, station B2 (CNC Lathe M7) is the lowest-ranked machine by average health index.",
+  "sql": "WITH station_health AS (\n  SELECT\n    mh.`station_id`,\n    s.`name` AS `station_name`,\n    AVG(mh.`health_index`) AS `avg_health_index`\n  FROM `team_road2air`.`silver`.`machine_health_1m` mh\n  INNER JOIN `team_road2air`.`app`.`stations` s\n    ON mh.`station_id` = s.`station_id`\n  WHERE mh.`station_id` IS NOT NULL\n    AND mh.`health_index` IS NOT NULL\n    AND s.`name` IS NOT NULL\n  GROUP BY mh.`station_id`, s.`name`\n), ranked AS (\n  SELECT\n    `station_id`,\n    `station_name`,\n    `avg_health_index`,\n    RANK() OVER (ORDER BY `avg_health_index` ASC) AS `rnk`\n  FROM station_health\n)\nSELECT\n  `station_id`,\n  `station_name`,\n  `avg_health_index`\nFROM ranked\nWHERE `rnk` = 1",
+  "sources": [
+   "team_road2air.silver.machine_health_1m",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which machine has the lowest average health index in the last month?",
+   "What are the health index trends for the worst performing machine over the last month?",
+   "Which components of the worst condition machine have the lowest health index?"
+  ],
+  "table": {
+   "cols": [
+    "station_id",
+    "station_name",
+    "avg_health_index"
+   ],
+   "rows": [
+    [
+     "B2",
+     "CNC Lathe M7",
+     0.9508361728395032
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which customers received pumps with this lot?",
+  "text": "Which lot do you mean? Please provide the `seal_lot` value.",
+  "sources": [],
+  "next": [
+   "Which customers received pumps with a specific seal lot?",
+   "How many units from a specific seal lot were shipped to each customer group?",
+   "What is the failure rate of pumps shipped to each customer group for a specific seal lot?"
+  ]
+ },
+ {
+  "question": "What are customers complaining about?",
+  "text": "Customers are mainly complaining about shaft seal leaks, with 17 tickets totaling SEK 32,069. The only other complaints shown are noise (1, SEK 976), vibration (1, SEK 875), and performance (1, SEK 819); across all 4 complaint types, shaft seal leaks are by far the dominant issue and cost driver.",
+  "sql": "SELECT `symptom`, COUNT(*) AS `tickets`, SUM(`warranty_cost_sek`) AS `total_warranty_cost_sek`\nFROM `team_road2air`.`silver`.`support_cases_en`\nWHERE `symptom` IS NOT NULL\nGROUP BY `symptom`\nORDER BY `tickets` DESC, `total_warranty_cost_sek` DESC",
+  "sources": [
+   "team_road2air.silver.support_cases_en"
+  ],
+  "next": [
+   "What are the most common symptoms reported in customer support tickets?",
+   "Which suppliers have the highest number of leakage-related customer complaints?",
+   "What is the trend of support tickets for different symptoms over time?"
+  ],
+  "table": {
+   "cols": [
+    "symptom",
+    "tickets",
+    "total_warranty_cost_sek"
+   ],
+   "rows": [
+    [
+     "shaft_seal_leak",
+     17,
+     32069
+    ],
+    [
+     "noise",
+     1,
+     976
+    ],
+    [
+     "vibration",
+     1,
+     875
+    ],
+    [
+     "performance",
+     1,
+     819
+    ]
+   ]
+  }
+ },
+ {
+  "question": "What will breach next?",
+  "text": "The next predicted breach is station D2 (Seal Press S3) at 2026-11-28 08:00:00 UTC, with forecast confidence 0.7311. Based on the single returned result, station D2 (Seal Press S3) is the earliest predicted breach among the stations in the forecast.",
+  "sql": "WITH `next_breach_per_station` AS (\n  SELECT\n    `sf`.`station_id`,\n    MIN(`sf`.`minute_ts`) AS `next_breach_ts`\n  FROM `team_road2air`.`gold`.`station_forecast` `sf`\n  WHERE `sf`.`breach_predicted` = true\n    AND `sf`.`station_id` IS NOT NULL\n    AND `sf`.`minute_ts` IS NOT NULL\n  GROUP BY `sf`.`station_id`\n)\nSELECT\n  `n`.`station_id`,\n  `s`.`name` AS `station_name`,\n  `n`.`next_breach_ts`,\n  `sf`.`forecast_confidence`\nFROM `next_breach_per_station` `n`\nJOIN `team_road2air`.`gold`.`station_forecast` `sf`\n  ON `sf`.`station_id` = `n`.`station_id`\n AND `sf`.`minute_ts` = `n`.`next_breach_ts`\nJOIN `team_road2air`.`app`.`stations` `s`\n  ON `s`.`station_id` = `n`.`station_id`\nWHERE `s`.`name` IS NOT NULL\nORDER BY `n`.`next_breach_ts` ASC, `n`.`station_id` ASC\nLIMIT 1",
+  "sources": [
+   "team_road2air.gold.station_forecast",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which stations have the lowest current confidence levels indicating potential breaches soon?",
+   "What are the recent trends in symptom tickets that might indicate upcoming breaches?",
+   "Which stations have had breaches predicted most frequently in the last month?"
+  ],
+  "table": {
+   "cols": [
+    "station_id",
+    "station_name",
+    "next_breach_ts",
+    "forecast_confidence"
+   ],
+   "rows": [
+    [
+     "D2",
+     "Seal Press S3",
+     "2026-11-28T08:00:00.000Z",
+     0.7311
+    ]
+   ]
+  }
+ },
+ {
+  "question": "How much is at risk?",
+  "text": "A total of SEK 3,308,160 is at risk for incident INC-SEAL-01, across 1,436 suspect units. This breaks down to SEK 1,845,000 in the field (1,025 units) and SEK 1,463,160 in the warehouse (411 units); the larger share of the risk is already in the field.",
+  "sql": "WITH `stage_exposure` AS (\n  SELECT\n    `stage`,\n    SUM(`suspect_units`) AS `suspect_units`,\n    SUM(`sek_at_risk`) AS `sek_at_risk`\n  FROM `team_road2air`.`gold`.`exposure_by_stage`\n  WHERE `incident_id` = 'INC-SEAL-01'\n    AND `stage` IS NOT NULL\n  GROUP BY `stage`\n), `total_exposure` AS (\n  SELECT\n    'total' AS `stage`,\n    SUM(`suspect_units`) AS `suspect_units`,\n    SUM(`sek_at_risk`) AS `sek_at_risk`\n  FROM `team_road2air`.`gold`.`exposure_by_stage`\n  WHERE `incident_id` = 'INC-SEAL-01'\n)\nSELECT `stage`, `suspect_units`, `sek_at_risk`\nFROM `total_exposure`\nUNION ALL\nSELECT `stage`, `suspect_units`, `sek_at_risk`\nFROM `stage_exposure`\nORDER BY CASE WHEN `stage` = 'total' THEN 0 ELSE 1 END, `sek_at_risk` DESC",
+  "sources": [
+   "team_road2air.gold.exposure_by_stage"
+  ],
+  "next": [
+   "What is the total SEK at risk and suspect units for the seal incident?",
+   "How is the SEK at risk distributed across different stages (in_production, warehouse, field) for the seal incident?",
+   "Which stations downstream of the seal incident have the highest deviation in confidence and what is their SEK at risk?"
+  ],
+  "table": {
+   "cols": [
+    "stage",
+    "suspect_units",
+    "sek_at_risk"
+   ],
+   "rows": [
+    [
+     "total",
+     1436,
+     3308160
+    ],
+    [
+     "field",
+     1025,
+     1845000
+    ],
+    [
+     "warehouse",
+     411,
+     1463160
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which station has the highest number of faults?",
+  "text": "The station with the highest number of faults is E4 (Final Visual Inspection) with 487 failed test results. Based on the returned result set of 1 top-ranked station, E4 (Final Visual Inspection) is the highest-fault station in the available data.",
+  "sql": "WITH station_faults AS (\n  SELECT\n    tr.`station_id`,\n    s.`name` AS `station_name`,\n    COUNT(*) AS `fault_count`\n  FROM `team_road2air`.`mes`.`test_results` tr\n  LEFT JOIN `team_road2air`.`app`.`stations` s\n    ON tr.`station_id` = s.`station_id`\n  WHERE tr.`result` IS NOT NULL\n    AND tr.`station_id` IS NOT NULL\n    AND s.`name` IS NOT NULL\n    AND tr.`result` ILIKE '%fail%'\n  GROUP BY tr.`station_id`, s.`name`\n), ranked AS (\n  SELECT\n    `station_id`,\n    `station_name`,\n    `fault_count`,\n    RANK() OVER (ORDER BY `fault_count` DESC) AS `rnk`\n  FROM station_faults\n)\nSELECT\n  `station_id`,\n  `station_name`,\n  `fault_count`\nFROM ranked\nWHERE `rnk` = 1\nORDER BY `station_id`",
+  "sources": [
+   "team_road2air.mes.test_results",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which station has the highest number of defect clips recorded?",
+   "What is the failure rate per station based on units tested and failed?",
+   "Which station has the highest number of support tickets related to faults?"
+  ],
+  "table": {
+   "cols": [
+    "station_id",
+    "station_name",
+    "fault_count"
+   ],
+   "rows": [
+    [
+     "E4",
+     "Final Visual Inspection",
+     487
+    ]
+   ]
+  }
+ },
+ {
+  "question": "What is the fault rate per part in the production line?",
+  "text": "The fault rate is very similar across parts, with pump, housing, and seal all at 2.6%, bearing at 2.5%, and casting at 2.3%. Examples include:\n- Pump: 2.6% fault rate (2,717 failed tests out of 103,080)\n- Housing: 2.6% fault rate (892 failed tests out of 34,360)\n- Seal: 2.6% fault rate (441 failed tests out of 17,180)\n- Bearing: 2.5% fault rate (437 failed tests out of 17,180)\n- Casting: 2.3% fault rate (397 failed tests out of 17,180)\n\nAcross the 5 parts shown, pump, housing, and seal have the highest observed fault rate, while casting is the lowest.",
+  "sql": "SELECT\n  s.`part` AS `part`,\n  SUM(CASE WHEN tr.`result` ILIKE '%fail%' THEN 1 ELSE 0 END) AS `failed_tests`,\n  COUNT(*) AS `total_tests`,\n  ROUND(try_divide(100.0 * SUM(CASE WHEN tr.`result` ILIKE '%fail%' THEN 1 ELSE 0 END),COUNT(*)), 1) AS `fault_rate_pct`\nFROM `team_road2air`.`mes`.`test_results` tr\nINNER JOIN `team_road2air`.`app`.`stations` s\n  ON tr.`station_id` = s.`station_id`\nWHERE s.`part` IS NOT NULL\n  AND tr.`station_id` IS NOT NULL\n  AND tr.`result` IS NOT NULL\nGROUP BY s.`part`\nORDER BY `fault_rate_pct` DESC, `failed_tests` DESC",
+  "sources": [
+   "team_road2air.mes.test_results",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "What is the fault rate per station in the production line?",
+   "What is the failure rate per supplier lot for the shaft-seal component?",
+   "What is the failure rate per supplier for the shaft-seal component?"
+  ],
+  "table": {
+   "cols": [
+    "part",
+    "failed_tests",
+    "total_tests",
+    "fault_rate_pct"
+   ],
+   "rows": [
+    [
+     "pump",
+     2717,
+     103080,
+     2.6
+    ],
+    [
+     "housing",
+     892,
+     34360,
+     2.6
+    ],
+    [
+     "seal",
+     441,
+     17180,
+     2.6
+    ],
+    [
+     "bearing",
+     437,
+     17180,
+     2.5
+    ],
+    [
+     "casting",
+     397,
+     17180,
+     2.3
+    ]
+   ]
+  }
+ }
+]

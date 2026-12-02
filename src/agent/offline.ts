@@ -257,7 +257,7 @@ export function offlineAnswer(q: string, ctx: AgentContext): AgentReply {
   const d = stationIn(q);
   if (d) return { ...stationAnswer(d), backend: 'offline' };
   return {
-    text: "The offline stand-in can't answer that yet. Once the detective is connected to Genie, it will write and run a query over the gold tables for any question like this. For now, try asking about faults, machine health, the root cause, customers, tickets, money, forecasts or a named station.",
+    text: "I can't answer that one yet. Try asking about faults, machine health, the root cause, customers, tickets, money, forecasts or a named station.",
     sources: [],
     backend: 'offline',
     next: SUGGESTIONS.slice(0, 3),

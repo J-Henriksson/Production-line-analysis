@@ -1,14 +1,18 @@
-// Answers saved from Databricks, so the demo does not wait on a model.
+// Answers saved from Databricks, shown again after a fixed pause instead of waiting on a model.
 //
-// Genie takes 5 to 30 s to answer and ai_gen a few seconds to write a reply, and a demo slot has
-// room for neither. So two things were taken from Databricks once and are shown again after a
-// fixed pause: Genie's answer to the detective's first suggestion (asked through the app on
-// 2026-12-02), and a reply to every mail in the inbox (written by the prompt in
-// server/queries/feedback_reply_one.sql, kept in data/replies.snapshot.json).
+// Genie takes 5 to 30 s to answer and ai_gen a few seconds to write a reply. Three things were
+// taken from Databricks once, on 2026-12-02: Genie's answers to the detective's suggested
+// questions and to the questions it offered under each (data/genie.snapshot.json), a reply to
+// every mail in the inbox (data/replies.snapshot.json), and a translation and a reply for each
+// example mail of the New mail form (data/example-replies.snapshot.json). The replies were
+// written by server/queries/feedback_reply_one.sql.
 //
-// Only the Databricks side uses them. Any other question, and any mail typed in, still goes to
-// Databricks as before.
+// Genie's answer to the first suggestion and the inbox replies are used wherever the page runs.
+// The rest are used off Databricks only: on Databricks any other question goes to Genie, and a
+// new mail is read and answered as it is sent.
 
+import examples from '../data/example-replies.snapshot.json';
+import answers from '../data/genie.snapshot.json';
 import replies from '../data/replies.snapshot.json';
 import type { AgentReply } from './agent';
 
@@ -19,54 +23,33 @@ export const savedPause = () => new Promise<void>((r) => setTimeout(r, SAVED_PAU
 /** A question as asked, whatever its capitals and punctuation. */
 const key = (q: string) => q.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
-// Each is what /api/ask returned: Genie's text without its bold marks, the query it wrote, the
-// rows that came back, the tables named in the query, and the questions it suggested next.
-const ANSWERS: Record<string, Omit<AgentReply, 'backend'>> = {
-  [key('Which part of the line has the most faults?')]: {
-    text: 'The part of the line with the most faults is pump at station E4 (Final Visual Inspection), with 487 failed test results. In the visible result, station E4 (Final Visual Inspection) is the highest-fault point on the line.',
-    sql: `WITH \`station_faults\` AS (
-  SELECT
-    \`t\`.\`station_id\`,
-    \`s\`.\`name\` AS \`station_name\`,
-    \`s\`.\`part\`,
-    COUNT(*) AS \`fault_count\`
-  FROM \`team_road2air\`.\`mes\`.\`test_results\` AS \`t\`
-  INNER JOIN \`team_road2air\`.\`app\`.\`stations\` AS \`s\`
-    ON \`t\`.\`station_id\` = \`s\`.\`station_id\`
-  WHERE \`t\`.\`result\` IS NOT NULL
-    AND \`t\`.\`result\` ILIKE '%fail%'
-    AND \`t\`.\`station_id\` IS NOT NULL
-    AND \`s\`.\`station_id\` IS NOT NULL
-    AND \`s\`.\`name\` IS NOT NULL
-    AND \`s\`.\`part\` IS NOT NULL
-  GROUP BY \`t\`.\`station_id\`, \`s\`.\`name\`, \`s\`.\`part\`
-), \`ranked\` AS (
-  SELECT
-    \`part\`,
-    \`station_id\`,
-    \`station_name\`,
-    \`fault_count\`,
-    RANK() OVER (ORDER BY \`fault_count\` DESC) AS \`rnk\`
-  FROM \`station_faults\`
-)
-SELECT
-  \`part\`,
-  \`station_id\`,
-  \`station_name\`,
-  \`fault_count\`
-FROM \`ranked\`
-WHERE \`rnk\` <= 1`,
-    table: { cols: ['part', 'station_id', 'station_name', 'fault_count'], rows: [['pump', 'E4', 'Final Visual Inspection', 487]] },
-    sources: ['team_road2air.mes.test_results', 'team_road2air.app.stations'],
-    next: ['Which station has the highest number of faults?', 'What is the fault rate per part in the production line?', 'How do fault counts vary by station over the last month?'],
-  },
-};
+// Each is what /api/ask returned for the question: Genie's text without its bold marks, the query
+// it wrote, the rows that came back, the tables named in the query, and the questions it offered next.
+interface Saved extends Omit<AgentReply, 'backend'> {
+  question: string;
+}
+const ANSWERS = new Map((answers as unknown as Saved[]).map((a) => [key(a.question), a]));
+/** The one question answered from its saved copy on Databricks as well. Every other one goes to Genie there. */
+const ALWAYS = key('Which part of the line has the most faults?');
 
-/** Genie's saved answer to a question, if it is one of the few kept. */
-export function savedAnswer(question: string): AgentReply | null {
-  const a = ANSWERS[key(question)];
-  return a ? { ...a, backend: 'genie' } : null;
+/**
+ * Genie's saved answer to a question, if there is one to use. On Databricks that is the first
+ * suggestion alone. Off it, every answer kept is used, and the questions offered under an answer
+ * are the ones that have a saved answer themselves.
+ */
+export function savedAnswer(question: string, offline: boolean): AgentReply | null {
+  const k = key(question);
+  const a = ANSWERS.get(k);
+  if (!a || (!offline && k !== ALWAYS)) return null;
+  const { question: _asked, ...reply } = a;
+  return { ...reply, next: offline ? reply.next?.filter((q) => ANSWERS.has(key(q))) : reply.next, backend: 'genie' };
 }
 
 /** The saved reply to a mail in the inbox, by the mail's id. A mail typed in has none. */
 export const savedReply = (mailId: string): string | null => (replies as Record<string, string>)[mailId] ?? null;
+
+/** What Databricks made of one of the example mails, if the text is one of them unchanged. */
+export function savedExample(text: string): { english: string; reply: string } | null {
+  const e = (examples as { mail: string; english: string; reply: string }[]).find((x) => x.mail.trim() === text.trim());
+  return e ? { english: e.english, reply: e.reply } : null;
+}

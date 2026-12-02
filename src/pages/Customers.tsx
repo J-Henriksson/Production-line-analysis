@@ -40,7 +40,7 @@ let typed: Feedback[] = [];
 let typedN = 0;
 interface Draft {
   text: string;
-  /** Written by Databricks for this mail, rather than the fixed reply used off Databricks. */
+  /** Written by Databricks for this mail, now or earlier, rather than the one fixed reply. */
   written: boolean;
 }
 let drafts: Record<string, Draft | null> = {}; // null: being written
@@ -377,10 +377,7 @@ function Reading({ f, reply, onReply }: { f: Feedback; reply: Draft | null | und
           {reply && <button className="btn line sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}
         </header>
         {reply ? (
-          <>
-            <p data-tour="reply">{reply.text}</p>
-            {!reply.written && <p className="cu-meta">A fixed reply, used offline. On Databricks it is written for this mail, in the customer's language.</p>}
-          </>
+          <p data-tour="reply">{reply.text}</p>
         ) : reply === null ? (
           <p className="cu-busy">Writing a reply{lang ? ` in ${lang}` : ''}…</p>
         ) : (

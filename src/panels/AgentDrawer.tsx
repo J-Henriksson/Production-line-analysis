@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { agentBackend, ask, type AgentReply } from '../agent/agent';
+import { ask, type AgentReply } from '../agent/agent';
 import { SUGGESTIONS } from '../agent/offline';
 import { Icon } from '../components/Icon';
 import { useUI } from '../sim/ui';
@@ -9,14 +9,13 @@ interface Turn {
   r: AgentReply | null; // null while waiting
 }
 
-/** The detective: ask anything about the plant. Offline stand-in today, Genie on Databricks later. */
+/** The detective: ask anything about the plant. Genie on Databricks; elsewhere the saved answer and the simulation's own (agent.ts). */
 export function AgentDrawer() {
   const open = useUI((s) => s.agentOpen);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const backend = agentBackend();
 
   useEffect(() => {
     if (open) input.current?.focus();
@@ -47,12 +46,8 @@ export function AgentDrawer() {
         </div>
         <button className="x" onClick={() => useUI.getState().setAgent(false)} title="Close (Esc)"><Icon name="close" /></button>
       </header>
-      <div className={`ag-mode ${backend}`}>
-        {backend === 'genie' ? (
-          <><b>Powered by Databricks</b> · Genie writes and runs the SQL on the warehouse</>
-        ) : (
-          <><b>Offline stand-in</b> · Genie not connected. Answers come from the simulation; the SQL shows what Genie would run.</>
-        )}
+      <div className="ag-mode genie">
+        <b>Powered by Databricks</b> · Genie writes and runs the SQL on the warehouse
       </div>
       <div className="dr-scroll ag-log" ref={scroller}>
         {turns.length === 0 && (
@@ -100,7 +95,7 @@ function Reply({ r, onAsk, last }: { r: AgentReply; onAsk?: (q: string) => void;
       {r.sql && (
         <div className="ag-sql">
           <button className="ag-sql-t" onClick={() => setShowSql((v) => !v)}>
-            {showSql ? 'Hide' : 'Show'} query{r.backend === 'offline' ? ' (what Genie would run)' : ''}
+            {showSql ? 'Hide' : 'Show'} query
           </button>
           {showSql && <pre className="mono">{r.sql}</pre>}
         </div>
