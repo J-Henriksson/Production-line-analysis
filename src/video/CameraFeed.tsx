@@ -1,15 +1,16 @@
 // The line camera (or this device's camera) with the model's reading drawn on top.
 //
-// The clip always runs, at a steady speed. Where one part's footage fills one cycle of the station at
-// close to its own speed, it keeps step with the line: each part that reaches the station on the map
-// starts the next part's stretch of footage. Where it cannot (several parts pass in one loop of the
-// clip, or the station is much faster or slower than the footage), the clip runs at its own speed
-// and counts the parts as they pass in the picture, rather than run in slow motion or stand on a
-// frame until the next part is due.
+// The clip is its own clock. It plays at the speed it was filmed at, start to end and round again,
+// and is never sped up, slowed or moved to keep time with the line: a steady clip is a smooth one.
+// The parts are counted as they pass in the picture, one for each stretch of footage the clip
+// comes to. Only footage kept for flagged parts has to be cut to, and that cut is made on a second
+// player that already stands on the frame, so the picture does not wait for it.
 //
 // The classification window is drawn where the part is in that frame: public/feeds/tracks.json
-// says where, clip by clip. So the window sits on the part and nowhere else, there is none when no
-// part is in view, and a flagged part gets a second, smaller window on the flaw itself.
+// says where, clip by clip. So the window sits on the part and nowhere else, and a flagged part
+// gets a second, smaller window on the flaw itself. A part that comes into view or leaves it has
+// its window fade in or out, and a window that would go and come back in the same place within a
+// moment (a nest between two parts) stays where it is.
 //
 //   video  the live clip, the motion the model did not expect (computed from the pixels), and a trace of that error
 //   image  one still per part, taken as it passes; the verdict belongs to the still, not to the clip.
@@ -20,7 +21,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { STATION_BY_ID } from '../data/plant';
 import { FEEDS, feedManifest, feedTracks, feedUrl, type ClipObject, type ClipTrack, type FeedMeta } from '../data/feeds';
-import { camId, fmtClock, topDefect, useSim } from '../sim/store';
+import { TICK, camId, fmtClock, topDefect, useSim } from '../sim/store';
 import { lineClock, unitAt, unitRand, unitVerdict, type Unit } from '../sim/line';
 import { Icon } from '../components/Icon';
 import { useUI } from '../sim/ui';
@@ -32,14 +33,13 @@ const W = 960;
 const H = 540;
 const TRACE = 96;
 const RED = '#e2261c';
-/** A clip keeps step with the line while that asks for a speed between these; outside them it runs at its own. */
-const STEP_MIN = 0.85;
-const STEP_MAX = 1.5;
-/** Seconds out of place at which the clip's speed is nudged, at which the nudge ends, how big it is, and past which the clip cuts instead. */
-const DRIFT = 0.15;
-const SETTLED = 0.04;
-const NUDGE = 0.1;
-const CUT = 0.7;
+/** Clip seconds a window takes to fade in or out as its part comes into view or leaves it. */
+const FADE = 0.22;
+/** The longest a window may be gone and come back in the same place and still be drawn as one that stayed. */
+const BRIDGE = 0.8;
+/** Clip seconds into a stretch at which the second player is stood on the next one, and before its end at which the cut to it begins. */
+const CUE = 0.25;
+const XFADE = 0.2;
 /** Image model: how far into its cycle a part is when its still is taken. */
 const DUE = 0.1;
 /** Milliseconds a new still takes to push the last one out, and then the model takes to read it. */
@@ -64,6 +64,8 @@ interface Seen {
   unit: number;
   /** What the verdict is filed under: the part's number, apart for each of several parts that came in together. */
   id: number;
+  /** How much of the window is there, 0 to 1: less as its part comes into view or leaves it. */
+  a: number;
 }
 interface Verdict {
   ok: boolean;
@@ -96,8 +98,14 @@ interface Plan {
   shot: number[];
   /** Every moment of each stretch at which its part is whole in the picture and near enough: any of them makes a still. */
   good: number[][];
-  /** `seg`: the stretch a part came in on. `ord`: its place among those in view with it from the same one. `wide`: in view all clip long, so it is whichever part the line is on. */
-  objects: (ClipObject & { seg: number; ord: number; wide: boolean })[];
+  /** The clip times at which each stretch begins in the footage. */
+  units: number[];
+  /**
+   * `seg`: the stretch a part came in on. `ord`: its place among those in view with it from the same one.
+   * `wide`: in view all clip long, so it is whichever part the line is on. `fadeIn`, `fadeOut`: whether its
+   * window fades at that end. `bridge`: not a part, but the window held between one part and the next in the same place.
+   */
+  objects: (ClipObject & { seg: number; ord: number; wide: boolean; fadeIn: boolean; fadeOut: boolean; bridge: boolean })[];
   segOf: (t: number) => number;
   /** Stretches of clean footage and of footage with a marked defect, when the clip has both. */
   clean: number[];
@@ -129,7 +137,28 @@ function planClip(track: ClipTrack | null, D: number, offset: number): Plan {
     const taken = objects.filter((x) => !x.wide && x.seg === seg && x.keys[0][0] < t1 - 0.05 && x.keys[x.keys.length - 1][0] > t0 + 0.05).map((x) => x.ord);
     let ord = 0;
     while (!wide && taken.includes(ord)) ord++;
-    objects.push({ ...o, seg, wide, ord });
+    objects.push({ ...o, seg, wide, ord, fadeIn: true, fadeOut: true, bridge: false });
+  }
+  // A window whose track runs to the start or end of the clip, or to where a stretch begins, is
+  // simply there: the picture itself changes at that moment. Anywhere else it fades. And where a
+  // window ends and another begins in the same place a moment later, it is held in between.
+  const hard = (t: number) => t < 0.06 || t > D - 0.06 || units.some((x) => Math.abs(x - t) < 0.06);
+  for (const o of objects.slice()) {
+    const first = o.keys[0];
+    const last = o.keys[o.keys.length - 1];
+    if (hard(first[0])) o.fadeIn = false;
+    if (hard(last[0])) o.fadeOut = false;
+    if (o.wide) continue;
+    const next = objects
+      .filter((x) => x !== o && !x.wide && !x.bridge && x.keys[0][0] > last[0] + 0.02 && x.keys[0][0] - last[0] <= BRIDGE)
+      .sort((a, b) => a.keys[0][0] - b.keys[0][0])[0];
+    if (!next) continue;
+    const b = next.keys[0];
+    const same = Math.abs(last[1] + last[3] / 2 - b[1] - b[3] / 2) < 0.04 && Math.abs(last[2] + last[4] / 2 - b[2] - b[4] / 2) < 0.04 && Math.abs(last[3] - b[3]) < 0.06 && Math.abs(last[4] - b[4]) < 0.06;
+    if (!same) continue;
+    o.fadeOut = false;
+    next.fadeIn = false;
+    objects.push({ keys: [last, b], spot: o.spot, seg: o.seg, ord: o.ord, wide: false, fadeIn: false, fadeOut: false, bridge: true });
   }
   const marked = (track?.flaw ?? []).filter((i) => i >= 0 && i < c);
   const clean = marked.length ? segs.map((_, i) => i).filter((i) => !marked.includes(i)) : [];
@@ -137,6 +166,7 @@ function planClip(track: ClipTrack | null, D: number, offset: number): Plan {
     let best = -1;
     let at = sg.len * 0.5;
     for (const o of objects) {
+      if (o.bridge) continue;
       for (const [t, x, y, w, h] of o.keys) {
         if ((o.wide ? segOf(t) : o.seg) !== i) continue;
         const p = mod(t - sg.a, D);
@@ -157,7 +187,7 @@ function planClip(track: ClipTrack | null, D: number, offset: number): Plan {
       const t = mod(sg.a + p, D);
       let area = 0;
       for (const o of objects) {
-        if ((o.wide ? segOf(t) : o.seg) !== i) continue;
+        if (o.bridge || (o.wide ? segOf(t) : o.seg) !== i) continue;
         const b = boxAt(o, t);
         if (b && b.x > 0.02 && b.y > 0.02 && b.x + b.w < 0.98 && b.y + b.h < 0.98) area = Math.max(area, b.w * b.h);
       }
@@ -166,7 +196,7 @@ function planClip(track: ClipTrack | null, D: number, offset: number): Plan {
     const most = Math.max(0, ...whole.map((x) => x.area));
     return whole.filter((x) => x.area >= most * 0.6).map((x) => x.p);
   });
-  return { D, c, start, segs, shot, good, objects, segOf, clean, marked: clean.length ? marked : [] };
+  return { D, c, start, units, segs, shot, good, objects, segOf, clean, marked: clean.length ? marked : [] };
 }
 
 /** Where a tracked part is at clip time `t`, or null when it is not in the picture. */
@@ -264,6 +294,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
   const feed = FEEDS[stationId];
   const wrapRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const spareRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const traceRef = useRef<HTMLCanvasElement>(null);
   const clockRef = useRef<HTMLSpanElement>(null);
@@ -330,14 +361,23 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
     v.addEventListener('error', fail, { once: true });
     return () => {
       v.removeEventListener('error', fail);
-      v.removeAttribute('src');
-      v.load();
+      // both players let go of the clip
+      for (const el of [v, spareRef.current]) {
+        if (!el) continue;
+        el.removeAttribute('src');
+        el.load();
+      }
     };
   }, [source, feed, compact]);
 
   // the line, the pixels and the overlay
   useEffect(() => {
-    const v = videoRef.current!;
+    // `v` is the player in the picture and `w` the one waiting behind it; a cut changes them over
+    let v = videoRef.current!;
+    let w = spareRef.current!;
+    w.classList.add('off');
+    w.pause();
+    const players = [v, w];
     const canvas = overlayRef.current!;
     const ctx = canvas.getContext('2d')!;
     // everything is drawn in the picture's own 960 x 540, whatever size the canvas is (a tile's is half that)
@@ -369,21 +409,29 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       return plan;
     };
 
-    // the frame that is on screen, not the one being decoded
+    // the frame that is on screen, not the one being decoded, and when it was put there
     let frameT: number | null = null;
-    let fresh = true; // and whether it is one the marks have not been drawn on yet
+    let frameAt = -1e9;
+    let fresh = true; // the marks have to be drawn again whatever the frame (the canvas was resized)
     let lastPaint = -1e9;
-    let vfc = 0;
-    const onFrame: VideoFrameRequestCallback = (_, md) => {
-      frameT = md.mediaTime;
-      fresh = true;
-      vfc = v.requestVideoFrameCallback(onFrame);
-    };
-    if ('requestVideoFrameCallback' in v) vfc = v.requestVideoFrameCallback(onFrame);
+    let paintedT = -1;
+    const vfc = new Map<HTMLVideoElement, number>();
+    if ('requestVideoFrameCallback' in v) {
+      for (const el of players) {
+        const onFrame: VideoFrameRequestCallback = (at, md) => {
+          if (el === v) {
+            frameT = md.mediaTime;
+            frameAt = at;
+          }
+          vfc.set(el, el.requestVideoFrameCallback(onFrame));
+        };
+        vfc.set(el, el.requestVideoFrameCallback(onFrame));
+      }
+    }
 
     // a cut in the footage (the loop coming round, a jump to the next part) is not something the model failed to predict
     const reprime = () => (primed = false);
-    v.addEventListener('seeked', reprime);
+    for (const el of players) el.addEventListener('seeked', reprime);
 
     // off screen (a card panned out of view): stop decoding and drawing
     let seen = true;
@@ -416,73 +464,89 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       const pool = p.marked.length ? (judge(n).ok ? p.clean : p.marked) : null;
       return pool ? pool[mod(n + p.start, pool.length)] : mod(n + p.start, p.c);
     };
-    /** The part in the picture (`n`), its stretch of the clip, how far into it the clip should be, and at what speed. */
-    interface Aim {
-      n: number;
-      i: number;
-      at: number;
-      rate: number;
-      hold: boolean;
-      target: number;
-    }
-    /** Whether one part's footage fills one cycle of the station at close to its own speed. */
-    const inStep = (p: Plan, u: Unit) => !p.marked.length && u.rate > 0 && p.segs.every((sg) => sg.len * u.rate >= STEP_MIN && sg.len * u.rate <= STEP_MAX);
-    // The clip at its own speed: the part in the picture, its stretch, and the line time it came in at.
-    let own: { n: number; i: number; t0: number } | null = null;
-    /** The stretch after stretch `i`, for part `n`: the next one round the loop, or one picked for that part's verdict. */
-    const after = (p: Plan, i: number, n: number) => (p.marked.length ? stretch(p, n) : (i + 1) % p.c);
-    const ownAim = (p: Plan, u: Unit): Aim => {
-      const t = lineClock.now();
-      if (!own) {
-        let i = stretch(p, u.n);
-        let at = 0;
-        if (!p.marked.length) {
-          // every view of a station is at the same place in its clip at the same moment
-          at = mod(t, p.D);
-          i = p.start;
-          while (at >= p.segs[i].len) {
-            at -= p.segs[i].len;
-            i = (i + 1) % p.c;
-          }
-        }
-        own = { n: u.n, i, t0: t - at };
-      }
-      // the parts that have gone by since the last look
-      for (let k = 0; k < 6 && t - own.t0 >= p.segs[own.i].len; k++) own = { n: own.n + 1, i: after(p, own.i, own.n + 1), t0: own.t0 + p.segs[own.i].len };
-      if (t - own.t0 >= p.segs[own.i].len) own.t0 = t; // away for a long while: carry on from here
-      const at = t - own.t0;
-      return { n: own.n, i: own.i, at, rate: 1, hold: !lineClock.running, target: mod(p.segs[own.i].a + at, p.D) };
+    // -- video model: the clip is its own clock
+    /** The part in the picture and the stretch of the clip it is on. */
+    let part: { n: number; i: number } | null = null;
+    let phase = 0; // clip seconds into that stretch at the last look
+    let cued = -1; // the clip time the second player stands ready on
+    let cutAt = -1e9; // when the picture last changed over, so the marks come in with it
+    /** Stand the second player on a frame, ready to take over from it. */
+    const cue = (t: number) => {
+      if (cued === t) return;
+      if (!w.currentSrc && !w.getAttribute('src')) w.src = v.currentSrc || v.src;
+      cued = t;
+      w.pause();
+      w.currentTime = t;
     };
-    /** Where the clip should be now, and for which part. */
-    const aim = (p: Plan, u: Unit): Aim => {
-      if (!inStep(p, u)) return ownAim(p, u);
-      // in step with the line: this part's stretch, spread over its cycle, running straight on into the next
-      const i = stretch(p, u.n);
-      const sg = p.segs[i];
-      const at = u.f * sg.len;
-      return { n: u.n, i, at, rate: sg.len * u.rate, hold: !lineClock.running, target: mod(sg.a + at, p.D) };
-    };
-    // A steady speed is what makes the picture smooth, so the clip's speed is set once and left alone.
-    // Only when the clip has drifted is it nudged, by a fixed amount, until it is back in place.
-    let trim = 0;
-    const drive = (g: Aim, D: number) => {
-      if (v.seeking) return;
-      const d = lag(g.target, v.currentTime, D);
-      if (g.hold) {
-        trim = 0;
-        if (!v.paused) v.pause();
-        if (Math.abs(d) > 0.06) v.currentTime = g.target;
+    /** Go to another stretch: the second player takes over as the two pictures cross, and the first stops under it. */
+    const cut = (t: number, now: number) => {
+      const ready = cued === t && !w.seeking && w.readyState >= 2;
+      cued = -1;
+      if (!ready) {
+        v.currentTime = t; // nothing standing ready: cut the picture itself
         return;
       }
-      if (Math.abs(d) > CUT) {
-        // another part's footage, or a picture that was out of view for a while: cut to it
-        trim = 0;
-        v.currentTime = g.target;
-      } else if (Math.abs(d) > DRIFT) trim = d > 0 ? NUDGE : -NUDGE;
-      else if (Math.abs(d) < SETTLED || d > 0 !== trim > 0) trim = 0;
-      const rate = g.rate * (1 + trim);
-      if (Math.abs(v.playbackRate - rate) > 0.002) v.playbackRate = rate;
+      const old = v;
+      [v, w] = [w, v];
+      if (v.playbackRate !== 1) v.playbackRate = 1;
+      v.play().catch(() => {});
+      // the spare lies on top: it comes in over the first player, or goes out to show it
+      spareRef.current?.classList.toggle('off', v !== spareRef.current);
+      setTimeout(() => old !== v && old.pause(), XFADE * 1000 + 60);
+      frameT = null;
+      primed = false;
+      cutAt = now;
+    };
+    const run = (p: Plan, u: Unit, now: number) => {
+      if (v.seeking) return;
+      if (!part) {
+        // Each station starts its clip at its own place, so two that share a clip are out of step.
+        // A picture that is already running (the marks were only set up again) carries on from where it is.
+        const going = !v.paused && v.currentTime > 0.1;
+        const i = p.marked.length ? stretch(p, u.n) : -1;
+        // (where a part's footage is picked for its verdict, that is a different moment of the same stretch)
+        const off = feed?.offset ?? 0;
+        const t = going ? v.currentTime : Math.min(i >= 0 ? p.segs[i].a + mod(off, Math.max(0.1, p.segs[i].len - 0.6)) : mod(off, p.D), p.D - 0.2);
+        part = { n: u.n, i: p.segOf(t + 0.02) };
+        phase = mod(t - p.units[part.i], p.D);
+        if (!going && Math.abs(v.currentTime - t) > 0.05) {
+          v.currentTime = t;
+          return;
+        }
+      }
+      if (!lineClock.running) {
+        // production is stopped: so is the picture
+        if (!v.paused) v.pause();
+        return;
+      }
+      if (v.playbackRate !== 1) v.playbackRate = 1;
       if (v.paused) v.play().catch(() => {});
+      const t = v.currentTime;
+      const seg = p.segOf(t);
+      if (!p.marked.length) {
+        // the next part: the clip has come to its next stretch, or round to the start of its only one
+        const at = mod(t - p.units[seg], p.D);
+        if (seg !== part.i || at < phase - p.D / 2) part = { n: part.n + 1, i: seg };
+        phase = at;
+        return;
+      }
+      // Footage with a marked defect is for the parts the station flags, clean footage for the rest.
+      const sg = p.segs[part.i];
+      let at = mod(t - sg.a, p.D);
+      if (at > p.D - 0.5) at = 0; // a frame short of the stretch's own start
+      const nn = part.n + 1;
+      const ni = stretch(p, nn);
+      if (ni === (part.i + 1) % p.c) {
+        // the next part's footage follows this one's in the clip: let it run on
+        if (seg === ni) part = { n: nn, i: ni };
+        return;
+      }
+      const to = p.segs[ni].a;
+      if (at > CUE) cue(to);
+      if (at >= sg.len - XFADE) {
+        cut(to, now);
+        part = { n: nn, i: ni };
+      }
     };
     /** The frame part `n` has its still taken from: any moment of its stretch at which it is whole in the picture. */
     const frameOf = (p: Plan, n: number) => {
@@ -512,7 +576,13 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
         let d = (o.wide ? cur : o.seg) - i;
         if (d > p.c / 2) d -= p.c;
         else if (d < -p.c / 2) d += p.c;
-        out.push({ box: mirror(b), spot: mirror(spotOf(o, b, n + d)), unit: n + d, id: n + d + o.ord * 100003 });
+        // in and out over a moment, as the part comes into view or leaves it
+        let a = 1;
+        if (o.fadeIn) a = Math.min(a, (t - o.keys[0][0]) / FADE);
+        if (o.fadeOut) a = Math.min(a, (o.keys[o.keys.length - 1][0] - t) / FADE);
+        a = clamp(a, 0, 1);
+        if (a < 0.02) continue;
+        out.push({ box: mirror(b), spot: mirror(spotOf(o, b, n + d)), unit: n + d, id: n + d + o.ord * 100003, a: a * a * (3 - 2 * a) });
       }
       return out;
     };
@@ -536,7 +606,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       }
       loose = { x: loose.x + (target.x - loose.x) * 0.1, y: loose.y + (target.y - loose.y) * 0.1, w: loose.w + (target.w - loose.w) * 0.1, h: loose.h + (target.h - loose.h) * 0.1 };
       const box = mirror({ ...loose, x: clamp(loose.x, 0.02, 0.98 - loose.w), y: clamp(loose.y, 0.12, 0.9 - loose.h) });
-      return { box, spot: spotOf(null, box, unit), unit, id: unit };
+      return { box, spot: spotOf(null, box, unit), unit, id: unit, a: 1 };
     };
 
     // -- drawing, in the picture's own 960 x 540; `px` is how many of those make one screen pixel
@@ -571,7 +641,8 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       ctx.fillStyle = '#fff';
       ctx.fillRect(x, at - 0.75 * px, w, 1.5 * px);
     };
-    const drawPart = (part: Seen, j: Verdict) => {
+    const drawPart = (part: Seen, j: Verdict, fade = 1) => {
+      ctx.globalAlpha = part.a * fade;
       corners(part.box, j.ok ? '#ffffff' : RED, j.ok ? 1.5 : 2.25);
       if (!j.ok) {
         // the flaw itself
@@ -582,6 +653,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
         ctx.fillRect(s.x * W, s.y * H, s.w * W, s.h * H);
       }
       tag(part.box, `${j.label}  ${j.score.toFixed(2)}`, j.ok ? 'rgba(12,14,16,0.74)' : RED);
+      ctx.globalAlpha = 1;
     };
     /** A still the model has not answered for yet: the window is on the part and the read runs down it. */
     const drawReading = (part: Seen, f: number) => {
@@ -703,7 +775,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
         s2.fillRect(0, 0, W, H);
       }
       const box = place(pose, main.box);
-      still = [{ box: line ? windowOf(def.id, unit, box) : box, spot: place(pose, main.spot), unit, id: unit }];
+      still = [{ box: line ? windowOf(def.id, unit, box) : box, spot: place(pose, main.spot), unit, id: unit, a: 1 }];
       const s = useSim.getState();
       if (shotRef.current) shotRef.current.textContent = fmtClock(s.clock0 + s.t * 1000);
       if (!strip) {
@@ -778,8 +850,9 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
     let lastSync = 0;
     let lastMeasure = -1e9;
     let lastUnit: number | null = null;
-    let lastStretch = -1;
     let unitTick = false;
+    let clockT = -1;
+    let clockAt = 0;
 
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
@@ -804,7 +877,6 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
         }
       }
 
-      let g: Aim | null = null;
       if (image) {
         // nobody watches the clip in this mode: it stands on the frame the next still will be of
         if (!p || v.readyState < 1) want = null;
@@ -816,25 +888,25 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
             stand(want.t, p.D);
           }
         }
-      } else {
-        // keep the clip where it should be; a change of stretch is acted on at once, so a cut lands on its frame
-        g = p && v.readyState >= 1 ? aim(p, u) : null;
-        if (g && (now - lastSync > 110 || g.i !== lastStretch)) {
-          lastSync = now;
-          lastStretch = g.i;
-          drive(g, p!.D);
-        }
-      }
-      const mt = frameT ?? v.currentTime;
-      // the part in the picture: the one the clip is on, which is the line's own where the two keep step
-      const n = g?.n ?? u.n;
+      } else if (p && v.readyState >= 1) run(p, u, now);
+      // The clip time of the frame on screen. The browser reports each frame as it is shown; when it
+      // has not for a moment (it skips some when busy), the clip's own clock stands in, so the marks
+      // never wait for it.
+      const mt = frameT != null && now - frameAt < 60 ? frameT : v.currentTime;
+      // the part in the picture: the one the clip is on
+      const n = !image && part ? part.n : u.n;
 
       if (n !== lastUnit) {
         if (lastUnit != null) unitTick = true;
         lastUnit = n;
         if (unitRef.current) unitRef.current.textContent = `part ${n}`;
       }
-      if (clockRef.current) clockRef.current.textContent = fmtClock(s.clock0 + s.t * 1000 + (now % 500), true);
+      // the clock in the corner runs on between two readings of the line's own, and never back
+      if (s.t !== clockT) {
+        clockT = s.t;
+        clockAt = now;
+      }
+      if (clockRef.current) clockRef.current.textContent = fmtClock(s.clock0 + s.t * 1000 + Math.min(now - clockAt, TICK * 1000 - 1), true);
       if (confRef.current) confRef.current.textContent = r.conf.toFixed(3);
 
       // The pixels against what the last frames predicted. Reading the picture back costs a stall each
@@ -882,7 +954,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
           } else if (!line && u.n !== shotUnit) takeStill(now, u.n, []);
         }
         parts = still;
-      } else if (tracked) parts = partsAt(p!, mt, g?.i ?? p!.segOf(mt), n);
+      } else if (tracked) parts = partsAt(p!, mt, part?.i ?? p!.segOf(mt), n);
       else if (ready) parts = [looseAt(n)];
 
       // on a station's sheet a still arrives, is read, and only then has a verdict
@@ -897,17 +969,19 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
       // The marks on the live picture are redrawn when the picture changes, once per frame of the clip
       // and not once per frame of the screen. They move with the picture, and a hall of cameras costs
       // half as much to draw. A picture that is standing still is redrawn a few times a second.
-      const paint = image || !vfc || fresh || now - lastPaint > 250;
+      const coming = clamp((now - cutAt) / (XFADE * 1000), 0, 1); // the marks come in with a picture that has just changed over
+      const paint = image || fresh || mt !== paintedT || coming < 1 || now - lastPaint > 250;
       if (paint) {
         fresh = false;
         lastPaint = now;
+        paintedT = coming < 1 ? -1 : mt;
         ctx.clearRect(0, 0, W, H);
         if (opts.current.marks && !sliding) {
           if (read != null) for (const part of parts) drawReading(part, read);
           else {
             const judged = parts.map((part) => ({ part, j: judge(part.id) }));
             if (heat) drawHeat(now, gain, judged.filter((x) => !x.j.ok).map((x) => x.part));
-            for (const x of judged) drawPart(x.part, x.j);
+            for (const x of judged) drawPart(x.part, x.j, coming);
           }
         }
       }
@@ -950,9 +1024,21 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
     raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
-      v.removeEventListener('seeked', reprime);
       io.disconnect();
-      if (vfc) v.cancelVideoFrameCallback(vfc);
+      for (const el of players) {
+        el.removeEventListener('seeked', reprime);
+        const id = vfc.get(el);
+        if (id) el.cancelVideoFrameCallback(id);
+      }
+      // the first player goes back in front, wherever it has got to in the clip
+      const first = players[0];
+      const spare = players[1];
+      if (v !== first) {
+        if (!spare.seeking && Number.isFinite(spare.currentTime)) first.currentTime = spare.currentTime;
+        if (!spare.paused) first.play().catch(() => {});
+      }
+      spare.classList.add('off');
+      spare.pause();
     };
   }, [def, feed, clip, flip, theme, image, compact]);
 
@@ -973,6 +1059,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
     return (
       <div className={`feed-pic compact ${image ? 'img' : ''}`}>
         <video ref={videoRef} muted loop playsInline className={flip ? 'flip' : ''} />
+        <video ref={spareRef} muted loop playsInline preload="auto" className={`spare off ${flip ? 'flip' : ''}`} />
         {image && <canvas ref={stillRef} className="still" width={W} height={H} />}
         <canvas ref={overlayRef} width={W / 2} height={H / 2} />
         <div className="feed-hud h-tl mono">
@@ -988,6 +1075,7 @@ export function CameraFeed({ stationId, compact = false, mode = 'video', onTwin 
     <div className="feed">
       <div className={`feed-pic ${image ? 'img' : ''}`} ref={wrapRef}>
         <video ref={videoRef} muted loop playsInline className={flip ? 'flip' : ''} />
+        <video ref={spareRef} muted loop playsInline preload="auto" className={`spare off ${flip ? 'flip' : ''}`} />
         {image && <canvas ref={stillRef} className="still" width={W} height={H} />}
         <canvas ref={overlayRef} width={W} height={H} />
         <div className="feed-hud h-tl mono">

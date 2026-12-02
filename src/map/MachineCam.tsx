@@ -8,9 +8,8 @@ import { camera } from './camera';
 import { camRect } from './dynamic';
 
 /**
- * Zoomed into a hall, every camera in it plays live, in place on its machine's card. Each clip keeps
- * step with the belt under it: a part reaching the machine on the drawing is the next part coming
- * into its picture.
+ * Zoomed into a hall, every camera in it plays live, in place on its machine's card. Each clip runs
+ * at the speed it was filmed at and counts its own parts (CameraFeed).
  */
 export function MachineCam() {
   const cards = useUI((s) => s.cards);
