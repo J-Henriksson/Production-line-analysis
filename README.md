@@ -499,7 +499,7 @@ npm run build      # static bundle in dist/
 
 The same story by hand:
 
-1. **Load the page.** The plant comes up calm, nothing at risk. Scroll out to the supply chain and back. Hover a station in Hall A to show how much of the plant it feeds.
+1. **Load the page.** It opens on the supply chain with the plant beside it, calm, nothing at risk. Scroll in to the plant. Hover a station in Hall A to show how much of the plant it feeds.
 2. **Watch Seal Press S3.** It gets a blue *breach predicted* chip, then turns red. Amber spreads downstream, and the route of the flaw is marked back to the supplier lot.
 3. **Read the rail.** The cause is a seal lot that passed incoming QC. Nothing was out of spec.
 4. **Scroll into Seal Press S3.** The camera plays on the machine: product in red, machine health normal, so the cause is the material. Click it for the full sheet and the **3D model**.

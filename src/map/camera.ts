@@ -44,6 +44,12 @@ interface Placed {
 
 /** Zoom from which a machine's card carries its full sheet. Below it the card shows the headline figures only. */
 const SHEET_K = 2.2;
+/** As far out as the map goes, against "whole plant fits". */
+const FAR = 0.52;
+/** The middle of the drawing at that distance: the suppliers and customers on the left, the plant on the right. */
+const HOME = { x: 520, y: 800 };
+/** The zoom below which the names of the suppliers, one under the other, run into each other. */
+const CLEAR_K = 0.22;
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const sstep = (a: number, b: number, x: number) => {
@@ -94,7 +100,7 @@ class CameraController {
       this.H = Math.max(200, r.height);
       if (first) {
         this.fitted = true;
-        this.cam = this.fitRectCam(PLANT_RECT, this.edge, 0);
+        this.cam = this.home();
       }
       this.apply();
     });
@@ -215,6 +221,17 @@ class CameraController {
 
   get plantK() {
     return this.fitRectCam(PLANT_RECT, this.edge, 0).k;
+  }
+
+  /**
+   * Where the page opens: the whole picture, the supply chain and the plant, as far out as the map
+   * goes. In a small window that distance sets the suppliers' names on top of each other, so it
+   * comes in to where they clear, as far as the chain still fits. A phone opens on the plant.
+   */
+  private home(): Cam {
+    if (this.narrow) return this.fitRectCam(PLANT_RECT, this.edge, 0);
+    const k = Math.max(this.plantK * FAR, Math.min(CLEAR_K, this.fitRectCam(CHAIN_RECT, 30, 0).k));
+    return { cx: HOME.x, cy: HOME.y, k };
   }
 
   /** Zoom relative to "whole plant fits": below 1 the supply chain appears, above it lines, then machines. */
@@ -414,7 +431,7 @@ class CameraController {
 
   private clampK(k: number) {
     const pk = this.plantK;
-    return Math.max(pk * 0.52, Math.min(Math.max(pk * 14, 3.4), k));
+    return Math.max(pk * FAR, Math.min(Math.max(pk * 14, 3.4), k));
   }
 
   private onWheel = (e: WheelEvent) => {
