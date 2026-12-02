@@ -374,5 +374,1200 @@
     ]
    ]
   }
+ },
+ {
+  "question": "How do fault counts vary by station over the last month?",
+  "text": "Over the last month in the available test data, fault counts range from 128 to 186 by station, with E1 (Hydrostatic Leak Test) highest and E2 (Performance Test Bench) lowest among the 11 stations shown. Examples include:\n- E1 (Hydrostatic Leak Test): 186 faults\n- E4 (Final Visual Inspection): 172 faults\n- D6 (Assembly Visual QC): 160 faults\n- G4 (Motor Test): 159 faults\n- C4 (Coating Inspection): 152 faults\n\nThe spread is fairly tight across stations, with most fault counts clustered between the mid-140s and mid-170s rather than one station standing out as an extreme outlier.",
+  "sql": "WITH max_date AS (\n  SELECT MAX(`ts`) AS `max_ts`\n  FROM `team_road2air`.`mes`.`test_results`\n), filtered AS (\n  SELECT\n    tr.`station_id`,\n    s.`name` AS `station_name`\n  FROM `team_road2air`.`mes`.`test_results` tr\n  INNER JOIN `team_road2air`.`app`.`stations` s\n    ON tr.`station_id` = s.`station_id`\n  CROSS JOIN max_date md\n  WHERE tr.`ts` >= add_months(md.`max_ts`, -1)\n    AND tr.`ts` <= md.`max_ts`\n    AND tr.`result` IS NOT NULL\n    AND tr.`result` ILIKE '%fail%'\n    AND tr.`station_id` IS NOT NULL\n    AND s.`name` IS NOT NULL\n)\nSELECT\n  `station_id`,\n  `station_name`,\n  COUNT(*) AS `fault_count`\nFROM filtered\nGROUP BY `station_id`, `station_name`\nORDER BY `fault_count` DESC, `station_id` ASC",
+  "sources": [
+   "team_road2air.mes.test_results",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "What are the top defect classes by station over the last month?",
+   "How do failure rates vary by shift over the last month?",
+   "Which stations have the highest number of defect clips over the last month?"
+  ],
+  "table": {
+   "cols": [
+    "station_id",
+    "station_name",
+    "fault_count"
+   ],
+   "rows": [
+    [
+     "E1",
+     "Hydrostatic Leak Test",
+     186
+    ],
+    [
+     "E4",
+     "Final Visual Inspection",
+     172
+    ],
+    [
+     "D6",
+     "Assembly Visual QC",
+     160
+    ],
+    [
+     "G4",
+     "Motor Test",
+     159
+    ],
+    [
+     "C4",
+     "Coating Inspection",
+     152
+    ],
+    [
+     "A4",
+     "Bar Stock & Bearing QC",
+     150
+    ],
+    [
+     "E3",
+     "Vibration & Noise Test",
+     149
+    ],
+    [
+     "B5",
+     "CMM Measurement",
+     145
+    ],
+    [
+     "A2",
+     "Castings Incoming QC",
+     144
+    ],
+    [
+     "A3",
+     "Seal & O-ring QC",
+     141
+    ],
+    [
+     "E2",
+     "Performance Test Bench",
+     128
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which suspect types and IDs have the highest lift values for the seal incident?",
+  "text": "For incident INC-SEAL-01, the highest lift belongs to suspect type supplier_lot with suspect ID SL-2291, with a lift of 3.47. Suspect SL-2291 covers 62 units, with a failure rate of 11.3% versus an overall rate of 3.3%, making supplier_lot SL-2291 the strongest signal in the result.",
+  "sql": "WITH ranked AS (\n  SELECT\n    `suspect_type`,\n    `suspect_id`,\n    `units`,\n    `fail_rate`,\n    `overall_rate`,\n    `lift`,\n    RANK() OVER (ORDER BY `lift` DESC) AS `lift_rank`\n  FROM `team_road2air`.`gold`.`suspect_scores`\n  WHERE `incident_id` = 'INC-SEAL-01'\n    AND `suspect_type` IS NOT NULL\n    AND `suspect_id` IS NOT NULL\n    AND `lift` IS NOT NULL\n)\nSELECT\n  `suspect_type`,\n  `suspect_id`,\n  `units`,\n  ROUND(`fail_rate` * 100, 1) AS `fail_rate_pct`,\n  ROUND(`overall_rate` * 100, 1) AS `overall_rate_pct`,\n  `lift`\nFROM ranked\nWHERE `lift_rank` = 1\nORDER BY `suspect_type`, `suspect_id`",
+  "sources": [
+   "team_road2air.gold.suspect_scores"
+  ],
+  "next": [
+   "What are the top suspect types and IDs by lift value for the seal incident, showing the top 5?",
+   "What is the distribution of suspect types for the seal incident with their average lift values?",
+   "Which suspect IDs have a lift value greater than 2 for the seal incident?"
+  ],
+  "table": {
+   "cols": [
+    "suspect_type",
+    "suspect_id",
+    "units",
+    "fail_rate_pct",
+    "overall_rate_pct",
+    "lift"
+   ],
+   "rows": [
+    [
+     "supplier_lot",
+     "SL-2291",
+     62,
+     11.3,
+     3.3,
+     3.47
+    ]
+   ]
+  }
+ },
+ {
+  "question": "What are the top findings and evidence related to the seal incident?",
+  "text": "The top findings for the seal incident point most strongly to supplier SUP-114 and especially lot SL-2291. Examples include:\n- SL-2291 has an 11.3% leak-test failure rate versus 2.7% overall.\n- 15 of 17 leakage tickets trace to SUP-114 lots.\n- Recent SUP-114 lots show a 3.9% failure rate versus a 2.6% baseline.\n- The camera at D2 (Seal Press S3) dropped from 0.97 to 0.71 confidence within 9 minutes of the lot being loaded.\n- 1,397 SUP-114 units shipped in the last 4 weeks, indicating meaningful field exposure.\nAcross all 5 findings returned, every item appears once and consistently points back to SUP-114 as the main source of risk, with SL-2291 standing out as the strongest specific lot signal.",
+  "sql": "WITH finding_counts AS (\n  SELECT\n    `finding`,\n    COUNT(*) AS `evidence_count`,\n    MIN(`sentence`) AS `example_evidence`\n  FROM `team_road2air`.`gold`.`incident_evidence`\n  WHERE `incident_id` = 'INC-SEAL-01'\n    AND `finding` IS NOT NULL\n    AND `sentence` IS NOT NULL\n  GROUP BY `finding`\n), ranked_findings AS (\n  SELECT\n    `finding`,\n    `evidence_count`,\n    `example_evidence`,\n    RANK() OVER (ORDER BY `evidence_count` DESC, `finding` ASC) AS `rnk`\n  FROM finding_counts\n)\nSELECT\n  `finding`,\n  `evidence_count`,\n  `example_evidence`\nFROM ranked_findings\nWHERE `rnk` <= 5\nORDER BY `evidence_count` DESC, `finding` ASC",
+  "sources": [
+   "team_road2air.gold.incident_evidence"
+  ],
+  "next": [
+   "What are the key suspect lots and their failure rates related to the seal incident?",
+   "Which stations downstream are affected by the seal incident and what is their current confidence compared to baseline?",
+   "What is the exposure in suspect units and SEK at risk by stage for the seal incident?"
+  ],
+  "table": {
+   "cols": [
+    "finding",
+    "evidence_count",
+    "example_evidence"
+   ],
+   "rows": [
+    [
+     "1397 SUP-114 units shipped in last 4 weeks",
+     1,
+     "Significant field exposure from recent SUP-114 lots"
+    ],
+    [
+     "15 of 17 leakage tickets trace to SUP-114 lots",
+     1,
+     "Field complaints correlate with supplier lots from SUP-114"
+    ],
+    [
+     "Camera confidence at D2 dropped from 0.97 to 0.71 within 9 minutes of lot load",
+     1,
+     "Vision system detected seal anomaly before leak test confirmed it"
+    ],
+    [
+     "SL-2291 has 11.3% leak-test failure rate vs 2.7% overall",
+     1,
+     "Lot SL-2291 from SUP-114 (68 Shore A, spec 70±3) shows 4x the normal failure rate"
+    ],
+    [
+     "SUP-114 recent lots: 3.9% fail rate vs 2.6% baseline",
+     1,
+     "Pattern extends beyond SL-2291 to other recent SUP-114 deliveries"
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which stations downstream of the seal incident origin show the largest deviation in confidence from baseline?",
+  "text": "There are no downstream stations returned for the seal incident in the available data, so I can’t identify any station with a confidence deviation from baseline. Based on this result, there are 0 stations with both current and baseline confidence values available to compare.",
+  "sql": "WITH `ranked` AS ( SELECT rp.`station_id`, COALESCE(s.`name`, s.`hall_name`) AS `station_name`, rp.`hops`, rp.`current_confidence`, rp.`baseline_confidence`, ABS(rp.`current_confidence` - rp.`baseline_confidence`) AS `confidence_deviation`, rp.`state`, RANK() OVER (ORDER BY ABS(rp.`current_confidence` - rp.`baseline_confidence`) DESC, rp.`station_id` ASC) AS `deviation_rank` FROM `team_road2air`.`gold`.`ripple_paths` rp LEFT JOIN `team_road2air`.`app`.`stations` s ON rp.`station_id` = s.`station_id` WHERE rp.`incident_id` IN ('INC-SEAL-01', 'INC-2291') AND rp.`station_id` IS NOT NULL AND rp.`current_confidence` IS NOT NULL AND rp.`baseline_confidence` IS NOT NULL ) SELECT `deviation_rank`, `station_id`, `station_name`, `hops`, `current_confidence`, `baseline_confidence`, `confidence_deviation`, `state` FROM `ranked` ORDER BY `deviation_rank` ASC, `station_id` ASC",
+  "sources": [
+   "team_road2air.gold.ripple_paths",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "What are the top 5 stations downstream of the seal incident origin with the highest confidence deviation from baseline?",
+   "What is the average confidence deviation from baseline for stations downstream of the seal incident origin?",
+   "Which stations downstream of the seal incident origin have a confidence deviation from baseline greater than 0.1?"
+  ],
+  "table": {
+   "cols": [
+    "deviation_rank",
+    "station_id",
+    "station_name",
+    "hops",
+    "current_confidence",
+    "baseline_confidence",
+    "confidence_deviation",
+    "state"
+   ],
+   "rows": []
+  }
+ },
+ {
+  "question": "Which machine has the lowest average health index in the last month?",
+  "text": "In the last month covered by the data, station B2 (CNC Lathe M7) has the lowest average health index at 0.950836172839506. Based on the single lowest-ranked result returned, B2 (CNC Lathe M7) is the machine with the weakest average health over that period.",
+  "sql": "WITH `max_time` AS (\n  SELECT MAX(`minute_ts`) AS `max_ts`\n  FROM `team_road2air`.`silver`.`machine_health_1m`\n), `avg_health` AS (\n  SELECT\n    mh.`station_id`,\n    s.`name` AS `station_name`,\n    AVG(mh.`health_index`) AS `avg_health_index`\n  FROM `team_road2air`.`silver`.`machine_health_1m` mh\n  CROSS JOIN `max_time` mt\n  INNER JOIN `team_road2air`.`app`.`stations` s\n    ON mh.`station_id` = s.`station_id`\n  WHERE mh.`minute_ts` >= add_months(mt.`max_ts`, -1)\n    AND mh.`minute_ts` <= mt.`max_ts`\n    AND mh.`station_id` IS NOT NULL\n    AND s.`station_id` IS NOT NULL\n    AND s.`name` IS NOT NULL\n    AND mh.`health_index` IS NOT NULL\n  GROUP BY mh.`station_id`, s.`name`\n), `ranked` AS (\n  SELECT\n    `station_id`,\n    `station_name`,\n    `avg_health_index`,\n    RANK() OVER (ORDER BY `avg_health_index` ASC) AS `rnk`\n  FROM `avg_health`\n)\nSELECT\n  `station_id`,\n  `station_name`,\n  `avg_health_index`\nFROM `ranked`\nWHERE `rnk` = 1\nORDER BY `station_id`",
+  "sources": [
+   "team_road2air.silver.machine_health_1m",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which machines have the highest average health index in the last month?",
+   "What is the trend of average health index for the machine with the lowest average health index over the last month?",
+   "Which components contribute most to the low health index of the machine with the lowest average health index in the last month?"
+  ],
+  "table": {
+   "cols": [
+    "station_id",
+    "station_name",
+    "avg_health_index"
+   ],
+   "rows": [
+    [
+     "B2",
+     "CNC Lathe M7",
+     0.950836172839506
+    ]
+   ]
+  }
+ },
+ {
+  "question": "What are the health index trends for the worst performing machine over the last month?",
+  "text": "The worst-performing machine over the last month was B2 (CNC Lathe M7) for spindle_temp, with a month-average health index of 0.9504 across 31 daily readings. Its daily health index stayed fairly stable but drifted slightly lower toward month-end, ranging from a high of 0.9550 on 2026-11-12 to a low of 0.9466 on 2026-11-03, and ending at 0.9486 on 2026-11-28.",
+  "sql": "WITH latest_ts AS (\n  SELECT MAX(`minute_ts`) AS `max_minute_ts`\n  FROM `team_road2air`.`silver`.`machine_health_1m`\n), worst_machine AS (\n  SELECT\n    mh.`station_id`,\n    mh.`component`,\n    AVG(mh.`health_index`) AS `avg_health_index`,\n    RANK() OVER (ORDER BY AVG(mh.`health_index`) ASC) AS `rnk`\n  FROM `team_road2air`.`silver`.`machine_health_1m` mh\n  CROSS JOIN latest_ts lt\n  WHERE mh.`station_id` IS NOT NULL\n    AND mh.`component` IS NOT NULL\n    AND mh.`minute_ts` IS NOT NULL\n    AND mh.`health_index` IS NOT NULL\n    AND mh.`minute_ts` BETWEEN dateadd(MONTH, -1, lt.`max_minute_ts`) AND lt.`max_minute_ts`\n  GROUP BY mh.`station_id`, mh.`component`\n), selected_machine AS (\n  SELECT `station_id`, `component`, `avg_health_index`\n  FROM worst_machine\n  WHERE `rnk` = 1\n), trend AS (\n  SELECT\n    date_trunc('DAY', mh.`minute_ts`) AS `day_ts`,\n    mh.`station_id`,\n    mh.`component`,\n    AVG(mh.`health_index`) AS `avg_health_index`\n  FROM `team_road2air`.`silver`.`machine_health_1m` mh\n  CROSS JOIN latest_ts lt\n  INNER JOIN selected_machine sm\n    ON mh.`station_id` = sm.`station_id`\n   AND mh.`component` = sm.`component`\n  WHERE mh.`minute_ts` IS NOT NULL\n    AND mh.`health_index` IS NOT NULL\n    AND mh.`minute_ts` BETWEEN dateadd(MONTH, -1, lt.`max_minute_ts`) AND lt.`max_minute_ts`\n  GROUP BY date_trunc('DAY', mh.`minute_ts`), mh.`station_id`, mh.`component`\n)\nSELECT\n  t.`day_ts`,\n  t.`station_id`,\n  s.`name` AS `station_name`,\n  t.`component`,\n  t.`avg_health_index`,\n  sm.`avg_health_index` AS `month_avg_health_index`\nFROM trend t\nINNER JOIN selected_machine sm\n  ON t.`station_id` = sm.`station_id`\n AND t.`component` = sm.`component`\nLEFT JOIN `team_road2air`.`app`.`stations` s\n  ON t.`station_id` = s.`station_id`\nORDER BY t.`day_ts` ASC, t.`station_id` ASC, t.`component` ASC;",
+  "sources": [
+   "team_road2air.silver.machine_health_1m",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which machine has the lowest average health index over the last month?",
+   "What are the daily health index values for the worst performing machine over the last month?",
+   "What components contribute most to the poor health index of the worst performing machine in the last month?"
+  ],
+  "table": {
+   "cols": [
+    "day_ts",
+    "station_id",
+    "station_name",
+    "component",
+    "avg_health_index",
+    "month_avg_health_index"
+   ],
+   "rows": [
+    [
+     "2026-10-29T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9530261904761905,
+     0.9503830555555554
+    ],
+    [
+     "2026-10-30T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9506868055555553,
+     0.9503830555555554
+    ],
+    [
+     "2026-10-31T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9499020833333334,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-01T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.949634722222222,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-02T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9522701388888893,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-03T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9465923611111121,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-04T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9505215277777782,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-05T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9482229166666668,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-06T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9492236111111111,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-07T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9533076388888888,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-08T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9521416666666666,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-09T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9506222222222225,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-10T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9509152777777774,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-11T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9530451388888892,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-12T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9550493055555555,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-13T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9509402777777773,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-14T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9471534722222219,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-15T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9511249999999999,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-16T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.948441666666667,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-17T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9489583333333331,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-18T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9518111111111107,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-19T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9498888888888887,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-20T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9470770833333335,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-21T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9516777777777775,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-22T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9521173611111112,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-23T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9518430555555556,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-24T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9490104166666664,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-25T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9520263888888889,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-26T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9471506944444443,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-27T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.948967361111111,
+     0.9503830555555554
+    ],
+    [
+     "2026-11-28T00:00:00.000Z",
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.948565,
+     0.9503830555555554
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which components of the worst condition machine have the lowest health index?",
+  "text": "The worst-condition machine is station B2 (CNC Lathe M7), and the component with the lowest health index on that machine is spindle_temp at 0.9503830555555554. In the returned result, spindle_temp is the lowest-ranked component for station B2 (CNC Lathe M7).",
+  "sql": "WITH station_health AS (\n  SELECT\n    mh.`station_id`,\n    AVG(mh.`health_index`) AS avg_health_index\n  FROM `team_road2air`.`silver`.`machine_health_1m` mh\n  WHERE mh.`station_id` IS NOT NULL\n    AND mh.`health_index` IS NOT NULL\n  GROUP BY mh.`station_id`\n), ranked_stations AS (\n  SELECT\n    sh.`station_id`,\n    sh.`avg_health_index`,\n    RANK() OVER (ORDER BY sh.`avg_health_index` ASC) AS station_rank\n  FROM station_health sh\n), worst_station_components AS (\n  SELECT\n    mh.`station_id`,\n    mh.`component`,\n    AVG(mh.`health_index`) AS component_health_index\n  FROM `team_road2air`.`silver`.`machine_health_1m` mh\n  INNER JOIN ranked_stations rs\n    ON mh.`station_id` = rs.`station_id`\n  WHERE rs.`station_rank` = 1\n    AND mh.`station_id` IS NOT NULL\n    AND mh.`component` IS NOT NULL\n    AND mh.`health_index` IS NOT NULL\n  GROUP BY mh.`station_id`, mh.`component`\n), ranked_components AS (\n  SELECT\n    wsc.`station_id`,\n    wsc.`component`,\n    wsc.`component_health_index`,\n    RANK() OVER (PARTITION BY wsc.`station_id` ORDER BY wsc.`component_health_index` ASC) AS component_rank\n  FROM worst_station_components wsc\n)\nSELECT\n  rc.`station_id`,\n  s.`name` AS station_name,\n  rc.`component`,\n  rc.`component_health_index`\nFROM ranked_components rc\nINNER JOIN `team_road2air`.`app`.`stations` s\n  ON rc.`station_id` = s.`station_id`\nWHERE rc.`component_rank` = 1\nORDER BY rc.`station_id`, rc.`component`",
+  "sources": [
+   "team_road2air.silver.machine_health_1m",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "What is the overall health index of each machine to identify the worst condition machine?",
+   "Can you provide the health index trend over time for the components of the worst condition machine?",
+   "Which stations have the lowest average health index for their components?"
+  ],
+  "table": {
+   "cols": [
+    "station_id",
+    "station_name",
+    "component",
+    "component_health_index"
+   ],
+   "rows": [
+    [
+     "B2",
+     "CNC Lathe M7",
+     "spindle_temp",
+     0.9503830555555554
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which customers received pumps with a specific seal lot?",
+  "text": "Which seal lot should I look up?",
+  "sources": [],
+  "next": [
+   "Which customers received pumps with seal lot 'X'?",
+   "How many units with seal lot 'X' were shipped to each customer?",
+   "What is the leak test failure rate for pumps shipped to each customer with seal lot 'X'?"
+  ]
+ },
+ {
+  "question": "How many units from a specific seal lot were shipped to each customer group?",
+  "text": "Which seal lot should I use?",
+  "sources": [],
+  "next": [
+   "How many units from each seal lot were shipped to each customer group?",
+   "What is the total number of units shipped to each customer group?",
+   "Which customer groups received the most units from the seal lot with the highest failure rate?"
+  ]
+ },
+ {
+  "question": "What is the failure rate of pumps shipped to each customer group for a specific seal lot?",
+  "text": "Which `seal_lot` should I use?",
+  "sources": [],
+  "next": []
+ },
+ {
+  "question": "What are the most common symptoms reported in customer support tickets?",
+  "text": "The most common customer support ticket symptom is shaft_seal_leak with 17 tickets. The other reported symptoms are tied at 1 ticket each: noise, performance, and vibration. This means leakage is the clear standout issue in the visible ticket data.",
+  "sql": "WITH `symptom_counts` AS (\n  SELECT\n    `symptom`,\n    COUNT(*) AS `ticket_count`\n  FROM `team_road2air`.`silver`.`support_cases_en`\n  WHERE `symptom` IS NOT NULL\n  GROUP BY `symptom`\n), `ranked_symptoms` AS (\n  SELECT\n    `symptom`,\n    `ticket_count`,\n    RANK() OVER (ORDER BY `ticket_count` DESC) AS `symptom_rank`\n  FROM `symptom_counts`\n)\nSELECT\n  `symptom_rank`,\n  `symptom`,\n  `ticket_count`\nFROM `ranked_symptoms`\nORDER BY `symptom_rank` ASC, `ticket_count` DESC, `symptom` ASC",
+  "sources": [
+   "team_road2air.silver.support_cases_en"
+  ],
+  "next": [
+   "How have the number of support tickets for the top 3 symptoms changed over the last 12 weeks?",
+   "Which stations have the highest number of support tickets related to symptoms?"
+  ],
+  "table": {
+   "cols": [
+    "symptom_rank",
+    "symptom",
+    "ticket_count"
+   ],
+   "rows": [
+    [
+     1,
+     "shaft_seal_leak",
+     17
+    ],
+    [
+     2,
+     "noise",
+     1
+    ],
+    [
+     2,
+     "performance",
+     1
+    ],
+    [
+     2,
+     "vibration",
+     1
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which suppliers have the highest number of leakage-related customer complaints?",
+  "text": "The supplier with the highest number of leakage-related customer complaints is SUP-114, with 15 complaints for symptom `shaft_seal_leak`. Based on the 1 returned top-ranked result, SUP-114 is the sole supplier tied for the highest complaint count in the visible data.",
+  "sql": "WITH `supplier_counts` AS (\n  SELECT\n    `traced_supplier`,\n    COUNT(*) AS `leakage_complaints`\n  FROM `team_road2air`.`silver`.`support_cases_en`\n  WHERE `symptom` = 'shaft_seal_leak'\n    AND `traced_supplier` IS NOT NULL\n  GROUP BY `traced_supplier`\n), `ranked` AS (\n  SELECT\n    `traced_supplier`,\n    `leakage_complaints`,\n    RANK() OVER (ORDER BY `leakage_complaints` DESC) AS `rnk`\n  FROM `supplier_counts`\n)\nSELECT\n  `traced_supplier` AS `supplier`,\n  `leakage_complaints`\nFROM `ranked`\nWHERE `rnk` = 1\nORDER BY `supplier`",
+  "sources": [
+   "team_road2air.silver.support_cases_en"
+  ],
+  "next": [
+   "What is the leakage complaint rate per thousand units shipped for each supplier?",
+   "Which seal lots from the top suppliers have the highest leak-test failure rates?",
+   "What is the trend of leakage-related customer complaints over time for the top suppliers?"
+  ],
+  "table": {
+   "cols": [
+    "supplier",
+    "leakage_complaints"
+   ],
+   "rows": [
+    [
+     "SUP-114",
+     15
+    ]
+   ]
+  }
+ },
+ {
+  "question": "What is the trend of support tickets for different symptoms over time?",
+  "text": "Support tickets are dominated by shaft_seal_leak, rising from 2 in the week of 2026-11-02 to 4 on 2026-11-09, peaking at 6 on 2026-11-16, then easing slightly to 5 on 2026-11-23. Examples of other symptoms include:\n- performance: 1 ticket on 2026-11-02\n- noise: 1 ticket on 2026-11-16\n- vibration: 1 ticket on 2026-11-23\n\nAcross all 7 rows shown, non-leak symptoms appear only as isolated single-ticket weeks, while shaft_seal_leak shows the clear upward trend over time.",
+  "sql": "SELECT `symptom`, `week_start`, `tickets`\nFROM `team_road2air`.`gold`.`symptom_trend`\nWHERE `symptom` IS NOT NULL\n  AND `week_start` IS NOT NULL\nORDER BY `week_start` ASC, `symptom` ASC",
+  "sources": [
+   "team_road2air.gold.symptom_trend"
+  ],
+  "next": [
+   "What are the top symptoms with the highest number of support tickets in the most recent week?",
+   "How do the support ticket counts for the top 5 symptoms compare over the last 12 weeks?",
+   "Are there any symptoms that show a significant increase or decrease in support tickets over the last 6 months?"
+  ],
+  "table": {
+   "cols": [
+    "symptom",
+    "week_start",
+    "tickets"
+   ],
+   "rows": [
+    [
+     "performance",
+     "2026-11-02T00:00:00.000Z",
+     1
+    ],
+    [
+     "shaft_seal_leak",
+     "2026-11-02T00:00:00.000Z",
+     2
+    ],
+    [
+     "shaft_seal_leak",
+     "2026-11-09T00:00:00.000Z",
+     4
+    ],
+    [
+     "noise",
+     "2026-11-16T00:00:00.000Z",
+     1
+    ],
+    [
+     "shaft_seal_leak",
+     "2026-11-16T00:00:00.000Z",
+     6
+    ],
+    [
+     "shaft_seal_leak",
+     "2026-11-23T00:00:00.000Z",
+     5
+    ],
+    [
+     "vibration",
+     "2026-11-23T00:00:00.000Z",
+     1
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which stations have the lowest current confidence levels indicating potential breaches soon?",
+  "text": "At the latest reading on 2026-11-28 09:50 UTC, the station with the lowest current confidence level—and the only one currently flagged for a likely breach soon—is D2 (Seal Press S3) at 0.7106. Examples of the next-lowest confidence stations include:\n- D2 (Seal Press S3) — 0.7106, breach predicted: true\n- D4 (Motor Coupling) — 0.9381, breach predicted: false\n- A2 (Castings Incoming QC) — 0.9385, breach predicted: false\n- B7 (Induction Hardening) — 0.9432, breach predicted: false\n- A4 (Bar Stock & Bearing QC) — 0.9516, breach predicted: false\n\nAcross all 37 stations, confidence ranges from 0.7106 to 1.0000, with D2 (Seal Press S3) standing out as the clear low-confidence outlier relevant to near-term breach risk.",
+  "sql": "WITH latest_ts AS (\n  SELECT MAX(sf.minute_ts) AS max_minute_ts\n  FROM team_road2air.gold.station_forecast AS sf\n  WHERE sf.minute_ts IS NOT NULL\n), ranked_stations AS (\n  SELECT\n    sf.station_id,\n    s.name AS station_name,\n    sf.minute_ts,\n    sf.actual_confidence,\n    sf.forecast_confidence,\n    sf.breach_predicted,\n    RANK() OVER (ORDER BY sf.actual_confidence ASC) AS confidence_rank\n  FROM team_road2air.gold.station_forecast AS sf\n  INNER JOIN latest_ts AS lt\n    ON sf.minute_ts = lt.max_minute_ts\n  LEFT JOIN team_road2air.app.stations AS s\n    ON sf.station_id = s.station_id\n  WHERE sf.station_id IS NOT NULL\n    AND sf.actual_confidence IS NOT NULL\n    AND sf.forecast_confidence IS NOT NULL\n)\nSELECT\n  ranked_stations.station_id,\n  ranked_stations.station_name,\n  ranked_stations.minute_ts,\n  ranked_stations.actual_confidence,\n  ranked_stations.forecast_confidence,\n  ranked_stations.breach_predicted,\n  ranked_stations.confidence_rank\nFROM ranked_stations\nORDER BY ranked_stations.confidence_rank ASC, ranked_stations.station_id ASC",
+  "sources": [
+   "team_road2air.gold.station_forecast",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which stations currently have breach predictions based on forecast confidence below 0.85?",
+   "What are the baseline confidence levels for stations with the lowest current confidence?",
+   "How does the current confidence compare to baseline confidence for stations with predicted breaches?"
+  ],
+  "table": {
+   "cols": [
+    "station_id",
+    "station_name",
+    "minute_ts",
+    "actual_confidence",
+    "forecast_confidence",
+    "breach_predicted",
+    "confidence_rank"
+   ],
+   "rows": [
+    [
+     "D2",
+     "Seal Press S3",
+     "2026-11-28T09:50:00.000Z",
+     0.7106,
+     0.7106,
+     "true",
+     1
+    ],
+    [
+     "D4",
+     "Motor Coupling",
+     "2026-11-28T09:50:00.000Z",
+     0.9381,
+     0.9381,
+     "false",
+     2
+    ],
+    [
+     "A2",
+     "Castings Incoming QC",
+     "2026-11-28T09:50:00.000Z",
+     0.9385,
+     0.9385,
+     "false",
+     3
+    ],
+    [
+     "B7",
+     "Induction Hardening",
+     "2026-11-28T09:50:00.000Z",
+     0.9432,
+     0.9432,
+     "false",
+     4
+    ],
+    [
+     "A4",
+     "Bar Stock & Bearing QC",
+     "2026-11-28T09:50:00.000Z",
+     0.9516,
+     0.9516,
+     "false",
+     5
+    ],
+    [
+     "B3",
+     "5-Axis Mill M3",
+     "2026-11-28T09:50:00.000Z",
+     0.9561,
+     0.9561,
+     "false",
+     6
+    ],
+    [
+     "B5",
+     "CMM Measurement",
+     "2026-11-28T09:50:00.000Z",
+     0.9572,
+     0.9572,
+     "false",
+     7
+    ],
+    [
+     "A3",
+     "Seal & O-ring QC",
+     "2026-11-28T09:50:00.000Z",
+     0.9592,
+     0.9592,
+     "false",
+     8
+    ],
+    [
+     "B8",
+     "Cylindrical Grinder G4",
+     "2026-11-28T09:50:00.000Z",
+     0.9596,
+     0.9596,
+     "false",
+     9
+    ],
+    [
+     "D6",
+     "Assembly Visual QC",
+     "2026-11-28T09:50:00.000Z",
+     0.9607,
+     0.9607,
+     "false",
+     10
+    ],
+    [
+     "B6",
+     "Shaft Lathe T2",
+     "2026-11-28T09:50:00.000Z",
+     0.9611,
+     0.9611,
+     "false",
+     11
+    ],
+    [
+     "C4",
+     "Coating Inspection",
+     "2026-11-28T09:50:00.000Z",
+     0.9623,
+     0.9623,
+     "false",
+     12
+    ],
+    [
+     "G2",
+     "Impregnation & Cure",
+     "2026-11-28T09:50:00.000Z",
+     0.9638,
+     0.9638,
+     "false",
+     13
+    ],
+    [
+     "G3",
+     "Rotor-Shaft Press",
+     "2026-11-28T09:50:00.000Z",
+     0.9645,
+     0.9645,
+     "false",
+     14
+    ],
+    [
+     "B2",
+     "CNC Lathe M7",
+     "2026-11-28T09:50:00.000Z",
+     0.966,
+     0.966,
+     "false",
+     15
+    ],
+    [
+     "A1",
+     "Dock Receiving",
+     "2026-11-28T09:50:00.000Z",
+     0.9661,
+     0.9661,
+     "false",
+     16
+    ],
+    [
+     "C1",
+     "Wash & Degrease",
+     "2026-11-28T09:50:00.000Z",
+     0.9671,
+     0.9671,
+     "false",
+     17
+    ],
+    [
+     "B9",
+     "Rotor Balancing",
+     "2026-11-28T09:50:00.000Z",
+     0.9698,
+     0.9698,
+     "false",
+     18
+    ],
+    [
+     "B1",
+     "CNC Lathe L1",
+     "2026-11-28T09:50:00.000Z",
+     0.972,
+     0.972,
+     "false",
+     19
+    ],
+    [
+     "A5",
+     "Kitting & AGV Dispatch",
+     "2026-11-28T09:50:00.000Z",
+     0.9727,
+     0.9727,
+     "false",
+     20
+    ],
+    [
+     "B4",
+     "Deburr Robot Cell",
+     "2026-11-28T09:50:00.000Z",
+     0.9745,
+     0.9745,
+     "false",
+     21
+    ],
+    [
+     "E3",
+     "Vibration & Noise Test",
+     "2026-11-28T09:50:00.000Z",
+     0.9748,
+     0.9748,
+     "false",
+     22
+    ],
+    [
+     "E4",
+     "Final Visual Inspection",
+     "2026-11-28T09:50:00.000Z",
+     0.9756,
+     0.9756,
+     "false",
+     23
+    ],
+    [
+     "D5",
+     "Torque Station",
+     "2026-11-28T09:50:00.000Z",
+     0.9761,
+     0.9761,
+     "false",
+     24
+    ],
+    [
+     "G1",
+     "Stator Winding",
+     "2026-11-28T09:50:00.000Z",
+     0.9773,
+     0.9773,
+     "false",
+     25
+    ],
+    [
+     "E1",
+     "Hydrostatic Leak Test",
+     "2026-11-28T09:50:00.000Z",
+     0.9797,
+     0.9797,
+     "false",
+     26
+    ],
+    [
+     "D3",
+     "Impeller Mount Robot",
+     "2026-11-28T09:50:00.000Z",
+     0.98,
+     0.98,
+     "false",
+     27
+    ],
+    [
+     "E5",
+     "Rework Cell",
+     "2026-11-28T09:50:00.000Z",
+     0.9804,
+     0.9804,
+     "false",
+     28
+    ],
+    [
+     "F3",
+     "Palletizer",
+     "2026-11-28T09:50:00.000Z",
+     0.9853,
+     0.9853,
+     "false",
+     29
+    ],
+    [
+     "C2",
+     "Powder Coat Booth",
+     "2026-11-28T09:50:00.000Z",
+     0.9865,
+     0.9865,
+     "false",
+     30
+    ],
+    [
+     "E2",
+     "Performance Test Bench",
+     "2026-11-28T09:50:00.000Z",
+     0.9889,
+     0.9889,
+     "false",
+     31
+    ],
+    [
+     "F4",
+     "Outbound Dock",
+     "2026-11-28T09:50:00.000Z",
+     0.9894,
+     0.9894,
+     "false",
+     32
+    ],
+    [
+     "G4",
+     "Motor Test",
+     "2026-11-28T09:50:00.000Z",
+     0.9907,
+     0.9907,
+     "false",
+     33
+    ],
+    [
+     "D1",
+     "Bearing Press",
+     "2026-11-28T09:50:00.000Z",
+     0.9915,
+     0.9915,
+     "false",
+     34
+    ],
+    [
+     "F1",
+     "Label & Serialize",
+     "2026-11-28T09:50:00.000Z",
+     0.992,
+     0.992,
+     "false",
+     35
+    ],
+    [
+     "C3",
+     "Curing Oven Z3",
+     "2026-11-28T09:50:00.000Z",
+     0.9945,
+     0.9945,
+     "false",
+     36
+    ],
+    [
+     "F2",
+     "Packing Cell",
+     "2026-11-28T09:50:00.000Z",
+     1,
+     1,
+     "false",
+     37
+    ]
+   ]
+  }
+ },
+ {
+  "question": "What are the recent trends in symptom tickets that might indicate upcoming breaches?",
+  "text": "Recent symptom tickets show new activity in the last 4 weeks versus none in the prior 4 weeks, which may be an early warning sign ahead of predicted breaches; the strongest signal is shaft_seal_leak with 17 tickets, and the query shows 1 station with a recent predicted breach.\n\nExamples include:\n- shaft_seal_leak: 17 tickets in the last 4 weeks vs 0 in the previous 4 weeks\n- noise: 1 vs 0\n- performance: 1 vs 0\n- vibration: 1 vs 0\n\nAcross all 4 symptoms returned, every one appeared only in the most recent 4-week window, with shaft_seal_leak standing out as the clear leading indicator.",
+  "sql": "WITH max_week AS (\n  SELECT MAX(`symptom_trend`.`week_start`) AS `max_week`\n  FROM `team_road2air`.`gold`.`symptom_trend`\n  WHERE `symptom_trend`.`week_start` IS NOT NULL\n), symptom_rollup AS (\n  SELECT\n    `symptom_trend`.`symptom`,\n    SUM(CASE WHEN `symptom_trend`.`week_start` > `max_week`.`max_week` - INTERVAL 4 WEEKS THEN `symptom_trend`.`tickets` ELSE 0 END) AS `tickets_last_4w`,\n    SUM(CASE WHEN `symptom_trend`.`week_start` <= `max_week`.`max_week` - INTERVAL 4 WEEKS\n              AND `symptom_trend`.`week_start` > `max_week`.`max_week` - INTERVAL 8 WEEKS THEN `symptom_trend`.`tickets` ELSE 0 END) AS `tickets_prev_4w`\n  FROM `team_road2air`.`gold`.`symptom_trend`\n  CROSS JOIN max_week\n  WHERE `symptom_trend`.`symptom` IS NOT NULL\n    AND `symptom_trend`.`week_start` IS NOT NULL\n    AND `symptom_trend`.`week_start` > `max_week`.`max_week` - INTERVAL 8 WEEKS\n  GROUP BY `symptom_trend`.`symptom`\n), latest_forecast AS (\n  SELECT MAX(`station_forecast`.`minute_ts`) AS `max_ts`\n  FROM `team_road2air`.`gold`.`station_forecast`\n  WHERE `station_forecast`.`minute_ts` IS NOT NULL\n), breach_stations AS (\n  SELECT DISTINCT\n    `station_forecast`.`station_id`\n  FROM `team_road2air`.`gold`.`station_forecast`\n  CROSS JOIN latest_forecast\n  WHERE `station_forecast`.`station_id` IS NOT NULL\n    AND `station_forecast`.`minute_ts` IS NOT NULL\n    AND `station_forecast`.`breach_predicted` = true\n    AND `station_forecast`.`minute_ts` >= `latest_forecast`.`max_ts` - INTERVAL 7 DAYS\n)\nSELECT\n  `symptom_rollup`.`symptom`,\n  `symptom_rollup`.`tickets_last_4w`,\n  `symptom_rollup`.`tickets_prev_4w`,\n  ROUND(TRY_DIVIDE((`symptom_rollup`.`tickets_last_4w` - `symptom_rollup`.`tickets_prev_4w`) * 100.0, `symptom_rollup`.`tickets_prev_4w`), 1) AS `pct_change_vs_prev_4w`,\n  COUNT(DISTINCT `breach_stations`.`station_id`) AS `stations_with_recent_predicted_breach`\nFROM symptom_rollup\nLEFT JOIN breach_stations\n  ON 1 = 1\nGROUP BY\n  `symptom_rollup`.`symptom`,\n  `symptom_rollup`.`tickets_last_4w`,\n  `symptom_rollup`.`tickets_prev_4w`\nORDER BY\n  `pct_change_vs_prev_4w` DESC NULLS LAST,\n  `symptom_rollup`.`tickets_last_4w` DESC,\n  `symptom_rollup`.`symptom`\nLIMIT 20",
+  "sources": [
+   "team_road2air.gold.symptom_trend",
+   "team_road2air.gold.station_forecast"
+  ],
+  "next": [
+   "Which symptoms have shown the largest increase in support tickets over the last 8 weeks?",
+   "Are there specific stations where symptom tickets have increased and breaches are predicted?",
+   "What is the correlation between symptom ticket trends and breach predictions at stations?"
+  ],
+  "table": {
+   "cols": [
+    "symptom",
+    "tickets_last_4w",
+    "tickets_prev_4w",
+    "pct_change_vs_prev_4w",
+    "stations_with_recent_predicted_breach"
+   ],
+   "rows": [
+    [
+     "shaft_seal_leak",
+     17,
+     0,
+     "",
+     1
+    ],
+    [
+     "noise",
+     1,
+     0,
+     "",
+     1
+    ],
+    [
+     "performance",
+     1,
+     0,
+     "",
+     1
+    ],
+    [
+     "vibration",
+     1,
+     0,
+     "",
+     1
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which stations have had breaches predicted most frequently in the last month?",
+  "text": "In the last month covered by `gold.station_forecast`, station D2 (Seal Press S3) had the most frequently predicted breaches, with 12 predicted breaches and breach rank 1. Based on the visible result, D2 (Seal Press S3) is the top station for predicted breaches in the last month.",
+  "sql": "WITH `latest_ts` AS (\n  SELECT max(`minute_ts`) AS `max_minute_ts`\n  FROM `team_road2air`.`gold`.`station_forecast`\n),\n`breach_counts` AS (\n  SELECT\n    `f`.`station_id`,\n    `s`.`name` AS `station_name`,\n    count(*) AS `predicted_breach_count`\n  FROM `team_road2air`.`gold`.`station_forecast` AS `f`\n  INNER JOIN `team_road2air`.`app`.`stations` AS `s`\n    ON `f`.`station_id` = `s`.`station_id`\n  CROSS JOIN `latest_ts` AS `l`\n  WHERE `f`.`breach_predicted` = true\n    AND `f`.`minute_ts` >= dateadd(MONTH, -1, `l`.`max_minute_ts`)\n    AND `f`.`minute_ts` <= `l`.`max_minute_ts`\n    AND `f`.`station_id` IS NOT NULL\n    AND `s`.`name` IS NOT NULL\n  GROUP BY `f`.`station_id`, `s`.`name`\n),\n`ranked` AS (\n  SELECT\n    `station_id`,\n    `station_name`,\n    `predicted_breach_count`,\n    RANK() OVER (ORDER BY `predicted_breach_count` DESC) AS `breach_rank`\n  FROM `breach_counts`\n)\nSELECT\n  `station_id`,\n  `station_name`,\n  `predicted_breach_count`,\n  `breach_rank`\nFROM `ranked`\nORDER BY `breach_rank`, `station_id`",
+  "sources": [
+   "team_road2air.gold.station_forecast",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which stations have the highest average forecast confidence in the last month?",
+   "What is the trend of breach predictions over the last 3 months by station?",
+   "Which stations have the highest number of defect clips in the last month?"
+  ],
+  "table": {
+   "cols": [
+    "station_id",
+    "station_name",
+    "predicted_breach_count",
+    "breach_rank"
+   ],
+   "rows": [
+    [
+     "D2",
+     "Seal Press S3",
+     12,
+     1
+    ]
+   ]
+  }
+ },
+ {
+  "question": "What is the total SEK at risk and suspect units for the seal incident?",
+  "text": "For incident INC-SEAL-01, the total amount at risk is SEK 3,308,160 across 1,436 suspect units. Because the result is a single total for incident INC-SEAL-01, all identified exposure in the data rolls up to 1,436 units and SEK 3,308,160.",
+  "sql": "SELECT SUM(`suspect_units`) AS `total_suspect_units`, SUM(`sek_at_risk`) AS `total_sek_at_risk`\nFROM `team_road2air`.`gold`.`exposure_by_stage`\nWHERE `incident_id` = 'INC-SEAL-01'",
+  "sources": [
+   "team_road2air.gold.exposure_by_stage"
+  ],
+  "next": [
+   "Which seal lots are most associated with the seal incident in terms of suspect units and SEK at risk?",
+   "What are the top suspect types and their associated suspect units and SEK at risk for the seal incident?"
+  ],
+  "table": {
+   "cols": [
+    "total_suspect_units",
+    "total_sek_at_risk"
+   ],
+   "rows": [
+    [
+     1436,
+     3308160
+    ]
+   ]
+  }
+ },
+ {
+  "question": "How is the SEK at risk distributed across different stages (in_production, warehouse, field) for the seal incident?",
+  "text": "For the seal incident, SEK at risk is split between field and warehouse in the visible data: field accounts for SEK 1,845,000 (55.8%) across 1,025 suspect units, while warehouse accounts for SEK 1,463,160 (44.2%) across 411 suspect units. In these results, field carries the larger share of financial risk, and there is no in_production stage shown.",
+  "sql": "SELECT `stage`, `suspect_units`, `sek_at_risk`, ROUND(try_divide(100.0 * `sek_at_risk`,SUM(`sek_at_risk`) OVER ()), 1) AS `sek_at_risk_pct` FROM `team_road2air`.`gold`.`exposure_by_stage` WHERE `incident_id` = 'INC-SEAL-01' AND `stage` IS NOT NULL ORDER BY `sek_at_risk` DESC",
+  "sources": [
+   "team_road2air.gold.exposure_by_stage"
+  ],
+  "next": [
+   "What is the total SEK at risk for the seal incident across all stages?",
+   "How many suspect units are there in each stage for the seal incident?",
+   "What are the top stations affected downstream of the seal incident with their confidence levels?"
+  ],
+  "table": {
+   "cols": [
+    "stage",
+    "suspect_units",
+    "sek_at_risk",
+    "sek_at_risk_pct"
+   ],
+   "rows": [
+    [
+     "field",
+     1025,
+     1845000,
+     55.8
+    ],
+    [
+     "warehouse",
+     411,
+     1463160,
+     44.2
+    ]
+   ]
+  }
+ },
+ {
+  "question": "Which stations downstream of the seal incident have the highest deviation in confidence and what is their SEK at risk?",
+  "text": "There are no downstream stations returned for the seal incident, so the visible data does not identify any station with the highest confidence deviation or any associated SEK at risk. The result set contains 0 rows, so no downstream confidence deviation could be confirmed from this query.",
+  "sql": "WITH `exposure` AS ( SELECT SUM(`sek_at_risk`) AS `sek_at_risk` FROM `team_road2air`.`gold`.`exposure_by_stage` WHERE `incident_id` IN ('INC-SEAL-01', 'INC-2291') ), `station_deviation` AS ( SELECT rp.`station_id`, COALESCE(s.`name`, s.`hall_name`, rp.`station_id`) AS `station_name`, rp.`hops`, rp.`baseline_confidence`, rp.`current_confidence`, ABS(rp.`baseline_confidence` - rp.`current_confidence`) AS `confidence_deviation`, RANK() OVER ( ORDER BY ABS(rp.`baseline_confidence` - rp.`current_confidence`) DESC, rp.`station_id` ) AS `deviation_rank` FROM `team_road2air`.`gold`.`ripple_paths` rp LEFT JOIN `team_road2air`.`app`.`stations` s ON rp.`station_id` = s.`station_id` WHERE rp.`incident_id` IN ('INC-SEAL-01', 'INC-2291') AND rp.`baseline_confidence` IS NOT NULL AND rp.`current_confidence` IS NOT NULL ) SELECT sd.`station_id`, sd.`station_name`, sd.`hops`, sd.`baseline_confidence`, sd.`current_confidence`, ROUND(sd.`confidence_deviation`, 4) AS `confidence_deviation`, e.`sek_at_risk` FROM `station_deviation` sd CROSS JOIN `exposure` e WHERE sd.`deviation_rank` = 1 ORDER BY sd.`station_id`",
+  "sources": [
+   "team_road2air.gold.exposure_by_stage",
+   "team_road2air.gold.ripple_paths",
+   "team_road2air.app.stations"
+  ],
+  "next": [
+   "Which stations downstream of the seal incident have the highest confidence deviation and what is their SEK at risk?",
+   "What is the total SEK at risk for stations downstream of the seal incident with confidence deviation above 0.1?",
+   "Which downstream stations of the seal incident have a confidence deviation greater than 0.2 and what are their units per hour and SEK at risk?"
+  ],
+  "table": {
+   "cols": [
+    "station_id",
+    "station_name",
+    "hops",
+    "baseline_confidence",
+    "current_confidence",
+    "confidence_deviation",
+    "sek_at_risk"
+   ],
+   "rows": []
+  }
  }
 ]
