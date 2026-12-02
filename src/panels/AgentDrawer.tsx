@@ -49,7 +49,7 @@ export function AgentDrawer() {
       </header>
       <div className={`ag-mode ${backend}`}>
         {backend === 'genie' ? (
-          <><b>Genie</b> · answers run as SQL on the Databricks warehouse</>
+          <><b>Powered by Databricks</b> · Genie writes and runs the SQL on the warehouse</>
         ) : (
           <><b>Offline stand-in</b> · Genie not connected. Answers come from the simulation; the SQL shows what Genie would run.</>
         )}
