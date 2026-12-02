@@ -359,11 +359,12 @@ export const useSim = create<SimState>((set, get) => ({
       }
     }
 
-    // Support cases surface as the detective links them
+    // Support cases surface as the detective links them: after the flaw has shown at the last
+    // machine on its route, so the field is the last stop it reaches, as it is the last one listed
     let support = 3;
     for (const inc of Object.values(s.incidents)) {
       const sc = SCENARIO_BY_ID[inc.id];
-      if (sc.supportCases) support += Math.round((sc.supportCases - 3) * smooth(inc.start + 14, inc.start + 34, t));
+      if (sc.supportCases) support += Math.round((sc.supportCases - 3) * smooth(inc.start + 24, inc.start + 44, t));
     }
 
     // Log lines

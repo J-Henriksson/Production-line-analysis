@@ -5,16 +5,17 @@
 // be shown from the calm before it up to now, and played back.
 
 import { HALLS, STATIONS, STATION_BY_ID, stationsOf, type HallId } from '../data/plant';
-import { SCENARIO_BY_ID } from '../data/scenarios';
-import { DRIFT, atRisk, plantReach, stepStates } from './ripple';
-import { TICK, activeIncidents, useSim } from './store';
+import { SCENARIO_BY_ID, type Scenario } from '../data/scenarios';
+import { DRIFT, atRisk, isHit, plantReach, stepStates } from './ripple';
+import { TICK, activeIncidents, useSim, type IncidentRT, type StationRT } from './store';
 
 /** Samples kept: 20 minutes at two a second. */
 export const CAP = 2400;
 
 const FLOOR = 0.034; // product drift smaller than this is camera noise
 const M_FLOOR = 0.03;
-const HALL_FLOOR = 0.08; // the least a hall lane shows while one of its machines is off
+const STAIN_FLOOR = 0.08; // the least a lane shows while its machine is off its normal
+const KEEP = 0.88; // how much of a lane's stain carries over to the next sample: it deepens, it does not flicker
 /** The plant index wanders this far either side of its normal when nothing is wrong. */
 export const PQI_BAND = 0.004;
 
@@ -34,7 +35,12 @@ export const tape = {
   t: 0,
   dev: perStation(), // product: normal confidence minus what the camera sees
   mdev: perStation(), // machine: normal health minus health
-  hall: perHall(), // the worst machine in the hall, 0–1
+  // The stain in a machine's lane, 0–1. It is there from the moment a flaw measurably lands on the
+  // machine until the machine is back inside its normal, and nowhere else: the same moment its
+  // hall lane lifts and the flaw's route arrives. Noise on a healthy machine leaves no mark.
+  heat: perStation(), // its parts
+  mheat: perStation(), // the machine itself
+  hall: perHall(), // the deepest stain among the hall's machines, 0–1
   hallN: perHall(), // machines in the hall that are measurably off
   pqi: series(), // plant quality index
   sek: series(), // SEK at risk
@@ -48,9 +54,15 @@ export const at = (s: Float32Array, age: number) => s[(tape.count - 1 - age) % C
 export const ageAt = (t: number) => Math.max(0, Math.min(tapeLen() - 1, Math.round((tape.t - t) / TICK)));
 
 const HALL_LIST = HALLS.map((h) => ({ id: h.id, list: stationsOf(h.id) }));
-const lift = Object.fromEntries(HALLS.map((h) => [h.id, 0])) as Record<HallId, number>;
+const zeros = () => Object.fromEntries(STATIONS.map((s) => [s.id, 0])) as Record<string, number>;
+let glow = zeros(); // each lane's stain as it stood at the last sample
+let mglow = zeros();
 
-function write(dev: (id: string) => number, mdev: (id: string) => number, off: (id: string) => boolean, pqi: number, sek: number, hit: number) {
+/** Whether a machine's parts, and the machine itself, are off their normal. */
+type Off = (id: string) => { parts: boolean; machine: boolean };
+const NOT_OFF = { parts: false, machine: false };
+
+function write(dev: (id: string) => number, mdev: (id: string) => number, off: Off, pqi: number, sek: number, hit: number) {
   const i = tape.count % CAP;
   for (const { id, list } of HALL_LIST) {
     let worst = 0;
@@ -58,15 +70,20 @@ function write(dev: (id: string) => number, mdev: (id: string) => number, off: (
     for (const d of list) {
       const p = dev(d.id);
       const m = mdev(d.id);
+      const o = off(d.id);
       tape.dev[d.id][i] = p;
       tape.mdev[d.id][i] = m;
-      worst = Math.max(worst, prodV(p), machV(m));
-      if (off(d.id)) n++;
+      // smoothed, and never blank while the machine is off, so a lane colours exactly when the
+      // flaw lands and does not break up when a reading hovers near the noise floor
+      const hp = (glow[d.id] = o.parts ? Math.max(STAIN_FLOOR, glow[d.id] * KEEP + prodV(p) * (1 - KEEP)) : 0);
+      const hm = (mglow[d.id] = o.machine ? Math.max(STAIN_FLOOR, mglow[d.id] * KEEP + machV(m) * (1 - KEEP)) : 0);
+      tape.heat[d.id][i] = hp;
+      tape.mheat[d.id][i] = hm;
+      worst = Math.max(worst, hp, hm);
+      if (o.parts || o.machine) n++;
     }
-    // smoothed, and never flat while one of its machines is off, so the lane lifts exactly when
-    // the flaw lands and does not break up when a reading hovers near the noise floor
-    const sm = (lift[id] = lift[id] * 0.6 + worst * 0.4);
-    tape.hall[id][i] = n > 0 ? Math.max(sm, HALL_FLOOR) : 0;
+    // a hall lane is the outline of its machines' lanes: it lifts with the first and follows the worst
+    tape.hall[id][i] = worst;
     tape.hallN[id][i] = n;
   }
   tape.pqi[i] = pqi;
@@ -77,10 +94,51 @@ function write(dev: (id: string) => number, mdev: (id: string) => number, off: (
 
 type Sim = ReturnType<typeof useSim.getState>;
 
+// Where each stop of an open flaw sits on the clock, as last noted. Two kinds of stop need it. One
+// that is not a machine has no lane to stain: the field is reached when its complaints are linked
+// to the flaw, and the note is the only record of when. And once a flaw is fixed its machines go
+// back to normal one by one: their stops stay where they were, so the stains keep their numbers.
+interface Stop {
+  t: number;
+  /** False for a machine the flaw went past without its inspection picking it up. */
+  seen: boolean;
+}
+const noted = new Map<string, Stop>();
+const stopKey = (inc: IncidentRT, i: number) => `${inc.id}@${inc.start}:${i}`;
+
+/**
+ * When a flaw got to a stop on its route, as of a moment on the clock: null while it is still to
+ * come. `seen` is false for a machine the flaw went past without its inspection picking it up
+ * (a check that passed the parts): it has a place on the clock, and no stain.
+ */
+export function stopAt(sc: Scenario, inc: IncidentRT, i: number, st: Record<string, StationRT>, asOf = Infinity): Stop | null {
+  const step = sc.steps[i];
+  const by = (t: number | null | undefined, seen = true) => (t != null && t <= asOf ? { t, seen } : null);
+  if (step.node === 'SUP') return by(inc.start);
+  const r = st[step.node];
+  const was = noted.get(stopKey(inc, i));
+  if (!r) return by(was?.t);
+  if (r.hitAt != null) return by(r.hitAt);
+  if (inc.resolvedAt != null) return by(was?.t, was?.seen);
+  let next = Infinity;
+  for (let j = i + 1; j < sc.steps.length; j++) {
+    const h = st[sc.steps[j].node]?.hitAt;
+    if (h != null && h <= asOf && h < next) next = h;
+  }
+  if (next === Infinity) return null;
+  // the parts were here when the scenario says they were, and before they were anywhere later
+  let delay = Infinity;
+  for (const ef of sc.effects) if (ef.station === step.node) delay = Math.min(delay, ef.delay);
+  for (const ef of sc.machine) if (ef.station === step.node) delay = Math.min(delay, ef.delay);
+  return by(Math.min(inc.start + (delay === Infinity ? 0 : delay), next), false);
+}
+
 /** Start again from the two minutes of history every station already carries. */
 function seed(s: Sim) {
   tape.count = 0;
-  for (const h of HALLS) lift[h.id] = 0;
+  glow = zeros();
+  mglow = zeros();
+  noted.clear();
   const n = s.plantHist.length;
   for (let j = 0; j < n; j++) {
     write(
@@ -93,7 +151,7 @@ function seed(s: Sim) {
         const h = s.st[id].hHist;
         return STATION_BY_ID[id].health - h[Math.max(0, h.length - n + j)];
       },
-      () => false,
+      () => NOT_OFF,
       s.plantHist[j],
       0,
       0,
@@ -103,10 +161,20 @@ function seed(s: Sim) {
 }
 
 function record(s: Sim) {
-  const open = activeIncidents(s.incidents).map(({ sc, inc }) => ({ sc, states: stepStates(sc, inc, s.st, s.support) }));
+  const open = activeIncidents(s.incidents).map(({ sc, inc }) => ({ sc, inc, states: stepStates(sc, inc, s.st, s.support) }));
   const reach = plantReach(s.st, open);
   let sek = 0;
-  for (const { sc, states } of open) sek += atRisk(sc, states);
+  for (const { sc, inc, states } of open) {
+    sek += atRisk(sc, states);
+    sc.steps.forEach((step, i) => {
+      if (step.node === 'SUP') return;
+      const key = stopKey(inc, i);
+      if (STATION_BY_ID[step.node]) {
+        const w = stopAt(sc, inc, i, s.st);
+        if (w) noted.set(key, w);
+      } else if (isHit(states[i]) && !noted.has(key)) noted.set(key, { t: s.t, seen: true });
+    });
+  }
   write(
     (id) => {
       // the mean of three frames, so one noisy frame does not read as drift
@@ -117,7 +185,7 @@ function record(s: Sim) {
     (id) => STATION_BY_ID[id].health - s.st[id].health,
     (id) => {
       const r = s.st[id];
-      return r.status !== 'ok' || r.mstatus !== 'ok' || r.effect > DRIFT || r.meff > DRIFT;
+      return { parts: r.status !== 'ok' || r.effect > DRIFT, machine: r.mstatus !== 'ok' || r.meff > DRIFT };
     },
     s.plantHist[s.plantHist.length - 1],
     sek,
@@ -135,10 +203,11 @@ export function story(s: Sim) {
   for (const inc of list) {
     start = Math.min(start, inc.start);
     last = Math.max(last, inc.start);
-    for (const step of SCENARIO_BY_ID[inc.id].steps) {
-      const h = s.st[step.node]?.hitAt;
-      if (h != null) last = Math.max(last, h);
-    }
+    const sc = SCENARIO_BY_ID[inc.id];
+    sc.steps.forEach((_, i) => {
+      const w = stopAt(sc, inc, i, s.st);
+      if (w) last = Math.max(last, w.t);
+    });
   }
   return { start, last, list };
 }

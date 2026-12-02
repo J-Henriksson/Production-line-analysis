@@ -11,13 +11,18 @@
 // reads as a stain that starts in one machine lane, lifts its hall lane and
 // then moves the plant. A hall opens into its machines in place, and the view
 // can follow the flaw, opening each hall as it is reached.
+//
+// The tiers agree on when. A machine's lane colours at the moment the flaw's
+// route arrives there, its hall lane is the outline of its machines' lanes, and
+// every numbered stop sits on the clock where it happened: a check that passed
+// the parts as an outlined stop with no stain, the field where the money moved.
 
 import { useEffect, useRef, useState } from 'react';
 import { CAMS, HALLS, HALL_BY_ID, STATIONS, STATION_BY_ID, stationsOf, type HallId } from '../data/plant';
 import { SCENARIO_BY_ID, type Scenario } from '../data/scenarios';
 import { TICK, TIME_SCALE, activeIncidents, hallSummary, nodeState, plantMin, useSim, type IncidentRT } from '../sim/store';
-import { BLAST, DRIFT, STEP_LABEL, isHit, plantReach, rankFaults, stepClass, stepFrom, stepLabel, stepStates, type RankedFault, type StepState } from '../sim/ripple';
-import { CAP, PQI_BAND, ageAt, at, fitSpan, machV, onTape, prodV, story, tape, tapeLen } from '../sim/tape';
+import { BLAST, DRIFT, STEP_LABEL, isHit, plantReach, rankFaults, stepClass, stepFrom, stepLabel, stepStates, wentPast, type RankedFault, type StepState } from '../sim/ripple';
+import { CAP, PQI_BAND, ageAt, at, fitSpan, onTape, stopAt, story, tape, tapeLen } from '../sim/tape';
 import { fmtSEK, sek as sekShort } from '../sim/money';
 import { selectStation } from '../map/dynamic';
 import { SOURCE } from '../panels/CaseFile';
@@ -391,11 +396,11 @@ function Timeline(props: TimelineProps) {
 
       // a heat strip: each sample is a cell, snapped to whole screen pixels so cells never overlap or leave seams
       const snap = (x: number) => Math.round(x * dpr) / dpr;
-      const strip = (ser: Float32Array, norm: (v: number) => number, y: number, h: number, a0: number, a1: number, mul: number) => {
+      const strip = (ser: Float32Array, y: number, h: number, a0: number, a1: number, mul: number) => {
         let pend = 0;
         let xp = snap(X(now - (maxAge + 1) * TICK));
         for (let a = maxAge; a >= minAge; a--) {
-          const v = norm(ser[(base - a) % CAP]);
+          const v = ser[(base - a) % CAP];
           if (v > pend) pend = v;
           const x1 = Math.min(edgeX, snap(X(now - a * TICK)));
           if (x1 <= xp) continue;
@@ -435,14 +440,15 @@ function Timeline(props: TimelineProps) {
         ctx.fillRect(nowX + 1, b.y, pw - nowX - 1, b.h);
         ctx.globalAlpha = 1;
       };
-      // right of the now line: what has not happened yet
-      const ahead = (b: Box, kind: 'breach' | 'expo' | null, forecast: number | null, a = 1) => {
+      // right of the now line: what has not happened yet. A lane past its limit stays past it, one
+      // that is off its normal stays off, and one that is still fine has suspect pumps on their way
+      const ahead = (b: Box, kind: 'breach' | 'off' | 'expo' | null, forecast: number | null, a = 1) => {
         if (!live) return;
         const fx = nowX + 1;
         const fw = pw - fx;
-        if (kind === 'breach') {
+        if (kind === 'breach' || kind === 'off') {
           ctx.fillStyle = red;
-          ctx.globalAlpha = 0.16 * a;
+          ctx.globalAlpha = (kind === 'breach' ? 0.16 : 0.07) * a;
           ctx.fillRect(fx, b.y, fw, b.h);
         } else if (kind === 'expo' && hatch) {
           ctx.fillStyle = hatch;
@@ -646,7 +652,7 @@ function Timeline(props: TimelineProps) {
           const f = s.st[r.id].forecast;
           if (f != null && (fc == null || f < fc)) fc = f;
         }
-        ahead(hl, sum.state === 'alert' ? 'breach' : sum.risks > 0 ? 'expo' : null, fc);
+        ahead(hl, sum.state === 'alert' ? 'breach' : hl.rows.some((r) => offNormal(s.st[r.id])) ? 'off' : sum.risks > 0 ? 'expo' : null, fc);
         {
           // the hall's reading: its quality index, or machine health where it has no cameras
           let q = 0;
@@ -673,15 +679,16 @@ function Timeline(props: TimelineProps) {
           const ms = MSTRIP * o;
           track(r, o);
           ctx.fillStyle = red;
-          strip(tape.dev[r.id], prodV, r.y, r.h - ms, 0.14, 1, o);
+          strip(tape.heat[r.id], r.y, r.h - ms, 0.14, 1, o);
           ctx.fillStyle = ink;
-          strip(tape.mdev[r.id], machV, r.y + r.h - ms, ms, 0.25, 1, o);
-          ahead(r, rt.status === 'alert' || rt.mstatus === 'fault' ? 'breach' : rt.risk ? 'expo' : null, rt.forecast, o);
+          strip(tape.mheat[r.id], r.y + r.h - ms, ms, 0.25, 1, o);
+          ahead(r, rt.status === 'alert' || rt.mstatus === 'fault' ? 'breach' : offNormal(rt) ? 'off' : rt.risk ? 'expo' : null, rt.forecast, o);
           if (o > 0.6) {
             const p = at(tape.dev[r.id], av);
             const m = at(tape.mdev[r.id], av);
             const state = nodeState(rt);
-            const color = scrub ? (prodV(p) > 0 || machV(m) > 0 ? red : ink3) : state === 'alert' || state === 'warn' ? red : ink3;
+            // under the pointer a reading is red exactly where its lane is stained
+            const color = scrub ? (at(tape.heat[r.id], av) > 0 || at(tape.mheat[r.id], av) > 0 ? red : ink3) : state === 'alert' || state === 'warn' ? red : ink3;
             reading(def.machineOnly ? `${((def.health - m) * 100).toFixed(0)}%` : (def.baseline - p).toFixed(2), r, color, (o - 0.6) / 0.4);
           }
         }
@@ -693,8 +700,9 @@ function Timeline(props: TimelineProps) {
       ctx.beginPath();
       ctx.rect(0, 0, pw, L.H);
       ctx.clip();
-      const landed: { key: string; n: number; t: number; state: StepState; yTo: number; a: number }[] = [];
-      const coming: { key: string; n: number; state: StepState; a: number }[] = [];
+      // `cls` is what the stop is in the list beside the timelines, so the two read the same
+      const landed: { key: string; n: number; t: number; cls: string; seen: boolean; yTo: number; lane: boolean; a: number }[] = [];
+      const coming: { key: string; n: number; cls: string; a: number }[] = [];
       // with several flaws on screen, pointing at one fades the others
       const hotInc = hot ? hot.split(':')[0] : null;
       if (stry) {
@@ -705,20 +713,26 @@ function Timeline(props: TimelineProps) {
           ctx.strokeStyle = ink;
           ctx.lineWidth = 1.4;
           ctx.globalAlpha = fade;
+          const when = sc.steps.map((_, i) => stopAt(sc, inc, i, s.st, Td));
           sc.steps.forEach((step, i) => {
             const key = `${sc.id}:${i}`;
             const to = s.st[step.node];
-            const t = step.node === 'SUP' ? inc.start : to ? to.hitAt : null;
-            if (t == null || t > Td) {
-              if (inc.resolvedAt == null) coming.push({ key, n: i + 1, state: states[i], a: fade });
+            const w = when[i];
+            if (!w) {
+              if (inc.resolvedAt == null) coming.push({ key, n: i + 1, cls: stepClass(step, states[i]), a: fade });
               return;
             }
-            landed.push({ key, n: i + 1, t, state: states[i], yTo: to ? nodeY[step.node] : L.money.y + L.money.h, a: fade });
+            const t = w.t;
+            // once the fix has cleared a stop it is cleared, seen there or not
+            const cls = stepClass(step, states[i], !w.seen && states[i] !== 'cleared');
+            landed.push({ key, n: i + 1, t, cls, seen: w.seen, yTo: to ? nodeY[step.node] : L.money.y + L.money.h, lane: !!to, a: fade });
             if (!to) return;
+            // the route runs from the stop before it, seen there or not
             const fromId = stepFrom(sc, i);
-            const from = fromId ? s.st[fromId] : null;
-            if (!from || !fromId || from.hitAt == null || from.hitAt > Td) return;
-            const x0 = X(from.hitAt);
+            const fi = sc.steps.findIndex((x) => x.node === fromId);
+            const tFrom = !fromId || !s.st[fromId] ? null : fi >= 0 ? when[fi]?.t : s.st[fromId].hitAt;
+            if (!fromId || tFrom == null || tFrom > Td) return;
+            const x0 = X(tFrom);
             const x1 = X(t);
             const y0 = nodeY[fromId];
             const y1 = nodeY[step.node];
@@ -733,16 +747,17 @@ function Timeline(props: TimelineProps) {
       }
       landed.sort((a, b) => a.t - b.t);
       const MY = 11;
-      const box = (x: number, n: number, state: StepState, key: string, solid: boolean, a: number) => {
+      // filled where the flaw was seen, outlined where it was not: still to come, or a check that passed it
+      const box = (x: number, n: number, cls: string, key: string, solid: boolean, a: number) => {
         ctx.globalAlpha = a;
-        const col = state === 'cause' ? ink : state === 'exposed' ? amberInk : state === 'cleared' ? green : state === 'pending' ? ink3 : red;
+        const col = cls === 'cause' ? ink : cls === 'exposed' || cls === 'passed' ? amberInk : cls === 'cleared' ? green : cls === 'pending' ? ink3 : red;
         ctx.font = "600 10px 'IBM Plex Mono', ui-monospace, monospace";
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         if (solid) {
           ctx.fillStyle = col;
           ctx.fillRect(x - 7.5, MY - 7.5, 15, 15);
-          ctx.fillStyle = state === 'cause' ? onInk : onRed;
+          ctx.fillStyle = cls === 'cause' ? onInk : onRed;
         } else {
           ctx.strokeStyle = col;
           ctx.lineWidth = 1;
@@ -776,23 +791,24 @@ function Timeline(props: TimelineProps) {
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
-        if (m.yTo > L.tierY && m.a === 1) {
+        if (m.lane && m.a === 1) {
           ctx.fillStyle = ink;
           ctx.beginPath();
           ctx.arc(x, m.yTo, 3.6, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = onInk;
           ctx.beginPath();
-          ctx.arc(x, m.yTo, 1.4, 0, Math.PI * 2);
+          // a ring where the flaw went past unseen, a dot where the lane begins to colour
+          ctx.arc(x, m.yTo, m.seen ? 1.4 : 2.4, 0, Math.PI * 2);
           ctx.fill();
         }
-        box(bx, m.n, m.state, m.key, true, m.a);
+        box(bx, m.n, m.cls, m.key, m.cls !== 'passed', m.a);
       }
       if (live) {
         let x = Math.max(nowX + 16, free);
         for (const m of coming) {
           if (x > pw - 9) break;
-          box(x, m.n, m.state, m.key, false, m.a);
+          box(x, m.n, m.cls, m.key, false, m.a);
           x += 19;
         }
       }
@@ -1377,10 +1393,11 @@ function IncidentSide({ sc, states, hot, setHot }: { sc: Scenario; states: StepS
         <ol className="hops">
           {sc.steps.map((step, i) => {
             const key = `${sc.id}:${i}`;
+            const past = wentPast(sc, states, i);
             return (
               <li
                 key={i}
-                className={`cs-${stepClass(step, states[i])} ${hot === key ? 'hot' : ''}`}
+                className={`cs-${stepClass(step, states[i], past)} ${hot === key ? 'hot' : ''}`}
                 onClick={() => STATION_BY_ID[step.node] && selectStation(step.node)}
                 onMouseEnter={() => setHot(key)}
                 onMouseLeave={() => setHot(null)}
@@ -1393,7 +1410,7 @@ function IncidentSide({ sc, states, hot, setHot }: { sc: Scenario; states: StepS
                   </div>
                   <p>{step.what}</p>
                   <small>
-                    <em className={isHit(states[i]) && !step.passed ? 'hit' : ''}>{stepLabel(step, states[i])}</em> · seen in {SOURCE[step.kind].replace(/^([A-Z])([a-z])/, (_, a: string, b: string) => a.toLowerCase() + b)} data{step.units ? ` · ${step.units} suspect units here` : ''}
+                    <em className={isHit(states[i]) && !step.passed ? 'hit' : ''}>{stepLabel(step, states[i], past)}</em> · seen in {SOURCE[step.kind].replace(/^([A-Z])([a-z])/, (_, a: string, b: string) => a.toLowerCase() + b)} data{step.units ? ` · ${step.units} suspect units here` : ''}
                   </small>
                 </div>
               </li>

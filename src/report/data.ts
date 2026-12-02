@@ -7,7 +7,7 @@ import {
   SAVED_BEFORE_TODAY, TICK, components, hallSummary, lostToday, plantMin, plantOEE, savedToday, useSim,
   type AlertItem, type IncidentRT, type NodeState,
 } from '../sim/store';
-import { CAP, fitSpan, story, tape, tapeLen } from '../sim/tape';
+import { CAP, fitSpan, stopAt, story, tape, tapeLen } from '../sim/tape';
 import { thrOf, usePolicy } from '../sim/policy';
 
 function limits() {
@@ -223,10 +223,10 @@ export function snapshot(): ReportData {
   const first = open[0] ?? incidents[0];
   if (first) {
     first.sc.steps.forEach((step, i) => {
-      const r = s.st[step.node];
-      const t = step.node === 'SUP' ? first.inc.start : r ? r.hitAt : null;
-      if (t == null) return;
-      const x = 1 - (s.t - t) / span;
+      // where the Ripple page puts the stop
+      const w = stopAt(first.sc, first.inc, i, s.st);
+      if (!w) return;
+      const x = 1 - (s.t - w.t) / span;
       if (x < 0 || x > 1) return;
       stops.push({ n: i + 1, x, state: first.states[i], hall: STATION_BY_ID[step.node]?.hall ?? null });
     });

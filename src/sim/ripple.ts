@@ -24,16 +24,26 @@ export const STEP_LABEL: Record<StepState, string> = {
   cleared: 'Cleared',
 };
 
-/** What a route stop says about itself: a station that passed the parts says so, instead of "drifting". */
-export function stepLabel(step: RippleStep, s: StepState): string {
+/**
+ * What a route stop says about itself: a station that passed the parts says so, instead of "drifting".
+ * `past`: the flaw went by here without this station's inspection picking it up (wentPast below).
+ */
+export function stepLabel(step: RippleStep, s: StepState, past = false): string {
   if (step.cause) return 'Cause';
+  if (past) return step.passed ?? 'Not seen here';
   if (step.passed && (s === 'drift' || s === 'degrading')) return step.passed;
   if (step.earlier && s === 'breach') return 'Complaints';
   return STEP_LABEL[s];
 }
 
 /** The state class for a stop: "passed" for a check that let the parts through. */
-export const stepClass = (step: RippleStep, s: StepState) => (step.passed && (s === 'drift' || s === 'degrading') ? 'passed' : s);
+export const stepClass = (step: RippleStep, s: StepState, past = false) => (past || (step.passed && (s === 'drift' || s === 'degrading')) ? 'passed' : s);
+
+/** A machine on the route that shows nothing while machines further along it have been reached: the flaw went past it unseen. */
+export const wentPast = (sc: Scenario, states: StepState[], i: number) =>
+  STATION_BY_ID[sc.steps[i].node] != null &&
+  (states[i] === 'pending' || states[i] === 'exposed') &&
+  states.some((s, j) => j > i && STATION_BY_ID[sc.steps[j].node] != null && isHit(s));
 
 export const isHit = (s: StepState) => s === 'cause' || s === 'breach' || s === 'degrading' || s === 'drift';
 
