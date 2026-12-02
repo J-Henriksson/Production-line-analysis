@@ -389,6 +389,8 @@ Databricks AI has read each text as it arrived. **`ai_gen`** puts it in English,
 
 Off Databricks the page shows a saved copy of that result ([`feedback.snapshot.json`](src/data/feedback.snapshot.json)), and a new mail is read by keyword rules that stand in for the model; the open mail says so. To run it live from a laptop: `npm run server` in one terminal, `npm run dev` in another, and open the page with `?agent=genie`.
 
+**Saved for the demo.** Two answers do not wait on a model, so a short demo stays short. A mail already in the inbox gets a reply Databricks wrote earlier with the same prompt ([`replies.snapshot.json`](src/data/replies.snapshot.json)), and the detective's first suggested question, *Which part of the line has the most faults?*, gets the answer Genie gave to it ([`saved.ts`](src/agent/saved.ts)): its text, its query and its rows. Each shows after three seconds. A mail typed in and any other question go to Databricks as they are asked.
+
 ## Intended effect
 
 | | Today | With Inspektor |

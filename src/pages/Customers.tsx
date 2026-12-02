@@ -118,7 +118,7 @@ export function Customers() {
     if (drafts[f.id] !== undefined) return;
     drafts = { ...drafts, [f.id]: null };
     setReplies(drafts);
-    void draftReply(f.text).then((r) => {
+    void draftReply(f.text, f.source === 'new' ? undefined : f.id).then((r) => {
       drafts = { ...drafts, [f.id]: { text: r.reply, written: r.written } };
       setReplies(drafts);
       if (f.source === 'new') {

@@ -8,9 +8,11 @@
 //
 // Genie is the default on a Databricks App URL (*.databricksapps.com); elsewhere, such as GitHub
 // Pages, it is offline. ?agent=genie or ?agent=offline overrides either way. If the endpoint fails,
-// the answer falls back to offline and says so.
+// the answer falls back to offline and says so. For the demo, Genie's answer to the first suggested
+// question is a saved one (saved.ts), shown after three seconds instead of Genie's 5 to 30.
 
 import { offlineAnswer } from './offline';
+import { savedAnswer, savedPause } from './saved';
 
 export interface AgentTable {
   cols: string[];
@@ -50,6 +52,12 @@ export const agentBackend = wanted;
 
 export async function ask(question: string, ctx: AgentContext = {}): Promise<AgentReply> {
   if (wanted() === 'genie') {
+    // a question whose answer was saved from Genie (saved.ts) comes back after a fixed pause
+    const saved = savedAnswer(question);
+    if (saved) {
+      await savedPause();
+      return saved;
+    }
     try {
       return await askGenie(question, ctx);
     } catch (err) {

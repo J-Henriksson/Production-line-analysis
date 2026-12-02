@@ -4,13 +4,15 @@
 // warehouse: the list is server/queries/feedback_to_line.sql, and a new mail is read by
 // feedback_read_one.sql (ai_classify: language and process step) and feedback_reply_one.sql
 // (ai_gen: English, and a draft reply in the customer's language). The two run side by side, so
-// the station shows as soon as it is known and the reply follows.
+// the station shows as soon as it is known and the reply follows. A mail already in the inbox has
+// a reply saved from the same query (saved.ts), shown after three seconds.
 //
 // Elsewhere the list is the saved copy, and a new mail is read by a few keyword rules that stand
 // in for the model. The page says which of the two did the reading.
 
 import { fromRows, snapshotFeedback, type FeedbackSet } from '../data/feedback';
 import { onDatabricks, runQuery } from './dbx';
+import { SAVED_PAUSE, savedPause, savedReply } from './saved';
 
 let cache: FeedbackSet | null = null;
 let reading: Promise<FeedbackSet> | null = null;
@@ -74,9 +76,18 @@ export async function readMail(text: string): Promise<MailStep> {
   return { ...standIn(text), ms: 700, via: 'stand-in' };
 }
 
-/** The mail in English and a draft reply in the customer's language. */
-export async function draftReply(text: string): Promise<MailReply> {
+/**
+ * The mail in English and a draft reply in the customer's language. A mail from the inbox (`id`)
+ * gets the reply Databricks wrote for it earlier (saved.ts), after a fixed pause; one typed in is
+ * written while you watch.
+ */
+export async function draftReply(text: string, id?: string): Promise<MailReply> {
   if (onDatabricks()) {
+    const saved = id ? savedReply(id) : null;
+    if (saved) {
+      await savedPause();
+      return { english: text, reply: saved, ms: SAVED_PAUSE, written: true };
+    }
     try {
       const r = await runQuery('feedback_reply_one', { mail: text });
       return { english: cell(r, 'english'), reply: cell(r, 'reply'), ms: r.ms, written: true };
