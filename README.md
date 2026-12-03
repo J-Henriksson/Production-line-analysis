@@ -227,9 +227,6 @@ flowchart LR
 | **The data** | Production, machine, quality and customer tables in one **Unity Catalog** catalog, sharing the station ids on the map. |
 | **Hosting** | A **Databricks App**: one dependency-free Node server ([`server/index.js`](server/index.js)) that serves the build and asks as the signed-in user, so answers stay inside what that person may read. |
 
-> [!NOTE]
-> **What is live and what is simulated.** The plant is a fictional pump maker, Fjällström Pumps AB. Its machines, confidence scores and incidents are simulated in the browser, and the cameras play stock factory clips. The detective's answers, the evidence checks and the Customers page come from Databricks: live in the Databricks App, and from results saved from it on the public build above.
-
 The design that takes this from a simulated plant to a real one, with a shared video encoder on Model Serving and write-back to MES, ERP and CRM, is drawn out in [the guide](docs/guide.md#how-easily-it-applies-to-your-plant).
 
 ### A plant is a config file
