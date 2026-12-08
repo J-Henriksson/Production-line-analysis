@@ -21,9 +21,9 @@ Because a small flaw at one station never stays at that station.
 </p>
 
 <p>
-<b><a href="https://j-henriksson.github.io/Production-line-analysis-/">Open the live app</a></b>
+<b><a href="https://j-henriksson.github.io/Production-line-analysis/">Open the live app</a></b>
 &nbsp;·&nbsp;
-<a href="https://j-henriksson.github.io/Production-line-analysis-/?demo">Let it demo itself</a>
+<a href="https://j-henriksson.github.io/Production-line-analysis/?demo">Let it demo itself</a>
 &nbsp;·&nbsp;
 <a href="docs/guide.md">Read the full guide</a>
 </p>
@@ -247,9 +247,9 @@ Exposure downstream, the hall roll-ups, the route of a flaw, the line weights an
 
 ## Try it
 
-**Live:** https://j-henriksson.github.io/Production-line-analysis-/ (dark mode by default, works on a phone)
+**Live:** https://j-henriksson.github.io/Production-line-analysis/ (dark mode by default, works on a phone)
 
-**Hands-free:** add [`?demo`](https://j-henriksson.github.io/Production-line-analysis-/?demo) and the app plays the whole seal story by itself in about two and a half minutes. `Space` holds it, `→` moves on, `Esc` leaves it.
+**Hands-free:** add [`?demo`](https://j-henriksson.github.io/Production-line-analysis/?demo) and the app plays the whole seal story by itself in about two and a half minutes. `Space` holds it, `→` moves on, `Esc` leaves it.
 
 **Locally:**
 

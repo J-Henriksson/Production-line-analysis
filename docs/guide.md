@@ -9,7 +9,7 @@
 
 <p>
 Every page of the app: what it shows, how to read it and where its numbers come from.<br/>
-<a href="../README.md">Back to the overview</a> · <a href="https://j-henriksson.github.io/Production-line-analysis-/">Open the live app</a>
+<a href="../README.md">Back to the overview</a> · <a href="https://j-henriksson.github.io/Production-line-analysis/">Open the live app</a>
 </p>
 
 </div>
@@ -466,7 +466,7 @@ It also reaches customer service. When a ticket comes in, the agent handling it 
 
 ## Try it
 
-**Live:** https://j-henriksson.github.io/Production-line-analysis-/
+**Live:** https://j-henriksson.github.io/Production-line-analysis/
 
 It opens in dark mode and works on a phone. Every push to `main` rebuilds and republishes it through [`.github/workflows/pages.yml`](../.github/workflows/pages.yml).
 

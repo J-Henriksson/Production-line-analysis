@@ -2,7 +2,7 @@
 
 **Goal for Hack Day (Tue 1 Dec 2026, demo due 15:45):** the Inspektor screen we already have, running as a Databricks App, drawing its map, incident, evidence and money figures from tables in Unity Catalog instead of from the simulation in the browser. The AI steps (reading support tickets, predicting a breach, ranking root causes, writing the case) run on Databricks.
 
-**Where we are today:** the [prototype](https://j-henriksson.github.io/Production-line-analysis-/) is a front end only. Every number on it is produced in the browser by `src/sim/store.ts` and four scripted incidents in `src/data/scenarios.ts`. No workspace is connected.
+**Where we are today:** the [prototype](https://j-henriksson.github.io/Production-line-analysis/) is a front end only. Every number on it is produced in the browser by `src/sim/store.ts` and four scripted incidents in `src/data/scenarios.ts`. No workspace is connected.
 
 **What this plan is based on:** product names, feature status and syntax were checked against docs.databricks.com on 27 Nov 2026, in the AWS edition; if the workspace is on Azure, availability can differ. Nothing here has been run in the hackathon workspace, and we do not yet know which features Diggibyte has switched on there. [Section 9](#9-first-thing-tuesday-check-what-the-workspace-has) is the list to check on arrival, with a fallback for each item.
 
