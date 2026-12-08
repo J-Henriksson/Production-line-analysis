@@ -1,0 +1,316 @@
+[
+  {
+    "key": "dock",
+    "file": "dock.mp4",
+    "poster": "dock.jpg",
+    "duration": 8.36,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 10472351,
+    "title": "Close up on Parcels on Sorting Lane",
+    "author": "thanh-van-66738811",
+    "license": "Pexels",
+    "desc": "Parcels and small cartons ride in blue plastic trays down a grey sorting conveyor, seen looking along the lane.",
+    "subject": {
+      "x": 0.26,
+      "y": 0.2,
+      "w": 0.64,
+      "h": 0.62
+    },
+    "static": true
+  },
+  {
+    "key": "bench",
+    "file": "bench.mp4",
+    "poster": "bench.jpg",
+    "duration": 10.96,
+    "width": 960,
+    "height": 540,
+    "source": "conveyorad",
+    "title": "Connector inspection on a conveyor",
+    "author": "Alexandre Leclerc",
+    "license": "CC BY 4.0",
+    "desc": "YOLOv8 marks a missing screw and a broken terminal on filmed connector passes. Teal corners locate the part and coral outlines mark defects.",
+    "subject": {
+      "x": 0.2,
+      "y": 0.28,
+      "w": 0.46,
+      "h": 0.45
+    },
+    "static": true
+  },
+  {
+    "key": "robot",
+    "file": "robot.mp4",
+    "poster": "robot.jpg",
+    "duration": 11.0,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 32386590,
+    "title": "Advanced Robotics in Automated Factory",
+    "author": "theonlyabdulla",
+    "license": "Pexels",
+    "desc": "A white six-axis robot arm with a blue-hosed gripper swings black carrier cassettes between racks in a clean-room cell, seen from a low angle.",
+    "subject": {
+      "x": 0.22,
+      "y": 0.12,
+      "w": 0.62,
+      "h": 0.78
+    },
+    "static": true
+  },
+  {
+    "key": "robot-2",
+    "file": "robot-2.mp4",
+    "poster": "robot-2.jpg",
+    "duration": 8.12,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 32386601,
+    "title": "Advanced Industrial Automation Machine in Action",
+    "author": "theonlyabdulla",
+    "license": "Pexels",
+    "desc": "A gantry tool head works over a rotary indexing table carrying dark rectangular panels, with a red flash at the right-hand nest once per cycle.",
+    "subject": {
+      "x": 0.1,
+      "y": 0.58,
+      "w": 0.86,
+      "h": 0.38
+    },
+    "static": true
+  },
+  {
+    "key": "lathe",
+    "file": "lathe.mp4",
+    "poster": "lathe.jpg",
+    "duration": 9.76,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 19791092,
+    "title": "turning steel on a cnc machine",
+    "author": "daniel-smyth-83914874",
+    "license": "Pexels",
+    "desc": "A CNC lathe insert turns a polished steel shaft held against a live centre, throwing off fine chips.",
+    "subject": {
+      "x": 0.12,
+      "y": 0.36,
+      "w": 0.76,
+      "h": 0.56
+    },
+    "static": true
+  },
+  {
+    "key": "mill",
+    "file": "mill.mp4",
+    "poster": "mill.jpg",
+    "duration": 10.08,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 5998850,
+    "title": "Cnc Machine Tool Cutting Metal With Coolant Spray",
+    "author": "frank-diego-3654539",
+    "license": "Pexels",
+    "desc": "A CNC spindle with an end mill cuts a white sheet clamped to the machine table under a steady coolant jet from blue segmented hoses.",
+    "subject": {
+      "x": 0.24,
+      "y": 0.34,
+      "w": 0.4,
+      "h": 0.36
+    },
+    "static": true
+  },
+  {
+    "key": "cmm",
+    "file": "cmm.mp4",
+    "poster": "cmm.jpg",
+    "duration": 9.56,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 852341,
+    "title": "Manufacturing",
+    "author": "distill",
+    "license": "CC0",
+    "desc": "A drill-press chuck feeds a small bit into a dark metal bar clamped to the table, with a locking clamp beside it and the operator's forearm at the top edge.",
+    "subject": {
+      "x": 0.27,
+      "y": 0.48,
+      "w": 0.24,
+      "h": 0.36
+    },
+    "static": true
+  },
+  {
+    "key": "wash",
+    "file": "wash.mp4",
+    "poster": "wash.jpg",
+    "duration": 9.4,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 30183206,
+    "title": "Inside View of Industrial Washing Machine",
+    "author": "nova-lv-155338973",
+    "license": "Pexels",
+    "desc": "Interior of an industrial washing machine seen through the door opening: a perforated stainless drum turns while water drips and sprays from above.",
+    "subject": {
+      "x": 0.15,
+      "y": 0.1,
+      "w": 0.82,
+      "h": 0.84
+    },
+    "static": true
+  },
+  {
+    "key": "paint",
+    "file": "paint.mp4",
+    "poster": "paint.jpg",
+    "duration": 10.0,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 11595344,
+    "title": "Close-up View of Spray Painting",
+    "author": "tladifotografi",
+    "license": "Pexels",
+    "desc": "A gloved hand sweeps a spray gun across a white metal frame, seen from a low angle in a workshop under a green-tinted roof.",
+    "subject": {
+      "x": 0.22,
+      "y": 0.08,
+      "w": 0.7,
+      "h": 0.58
+    },
+    "static": true
+  },
+  {
+    "key": "press",
+    "file": "press.mp4",
+    "poster": "press.jpg",
+    "duration": 10.0,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 29564687,
+    "title": "Hydraulic Press Demonstration with Metal Plates",
+    "author": "Aksinfo7",
+    "license": "Pexels",
+    "desc": "OpenCV tracks the moving press tool. The blue line follows the tool edge, and the gauge shows its position in the clip.",
+    "subject": {
+      "x": 0.27,
+      "y": 0.36,
+      "w": 0.4,
+      "h": 0.48
+    },
+    "static": true
+  },
+  {
+    "key": "assembly",
+    "file": "assembly.mp4",
+    "poster": "assembly.jpg",
+    "duration": 10.0,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 30283096,
+    "title": "Precision Motorcycle Engine Assembly Process",
+    "author": "emrulkausar",
+    "license": "Pexels",
+    "desc": "A powered driver bit moves between fastener positions on a finned aluminium engine housing that has a bearing and seal seated at its left end.",
+    "subject": {
+      "x": 0.12,
+      "y": 0.36,
+      "w": 0.19,
+      "h": 0.23
+    },
+    "static": true
+  },
+  {
+    "key": "assembly-2",
+    "file": "assembly-2.mp4",
+    "poster": "assembly-2.jpg",
+    "duration": 10.0,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 30283097,
+    "title": "Motorcycle Engine Assembly in Factory",
+    "author": "emrulkausar",
+    "license": "Pexels",
+    "desc": "An aluminium housing with a copper-wound stator sits on a cloth-covered bench while a driver tool descends onto it and a hand reaches in to reposition it.",
+    "subject": {
+      "x": 0.2,
+      "y": 0.22,
+      "w": 0.78,
+      "h": 0.72
+    },
+    "static": true
+  },
+  {
+    "key": "packaging",
+    "file": "packaging.mp4",
+    "poster": "packaging.jpg",
+    "duration": 9.72,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 855859,
+    "title": "Packaging Machine",
+    "author": "pixabay",
+    "license": "CC0",
+    "desc": "Cardboard cartons roll across a roller conveyor through a red-topped case-sealing machine with side drive belts.",
+    "subject": {
+      "x": 0.36,
+      "y": 0.12,
+      "w": 0.62,
+      "h": 0.8
+    },
+    "static": true
+  },
+  {
+    "key": "thermal-oven",
+    "file": "thermal-oven.mp4",
+    "poster": "thermal-oven.jpg",
+    "duration": 10.08,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 35069292,
+    "title": "Furnace Fire in Industrial Setting",
+    "author": "diego-castro-calderon-531372879",
+    "license": "Pexels",
+    "desc": "False-colour thermal rendering of an industrial furnace with its door open: the firebox opening glows yellow-white against the dark purple steel body.",
+    "subject": {
+      "x": 0.37,
+      "y": 0.31,
+      "w": 0.28,
+      "h": 0.44
+    },
+    "static": true
+  },
+  {
+    "key": "thermal-test",
+    "file": "thermal-test.mp4",
+    "poster": "thermal-test.jpg",
+    "duration": 10.08,
+    "width": 960,
+    "height": 540,
+    "source": "pexels",
+    "sourceId": 32305283,
+    "title": "Efficient Motorcycle Engine Assembly in Factory",
+    "author": "emrulkausar",
+    "license": "Pexels",
+    "desc": "False-colour thermal rendering of an engine mounted on a fixture with hoses: the unit glows orange-yellow against a dark purple background.",
+    "subject": {
+      "x": 0.2,
+      "y": 0.1,
+      "w": 0.54,
+      "h": 0.82
+    },
+    "static": true
+  }
+]
